@@ -171,9 +171,14 @@ try {
 	await new Promise(resolve => setTimeout(resolve, 500));
 	await screenshot('/tmp/tutorial-dialogue.png');
 	assert.equal(await evaluate('testApp.getSimulationSnapshot().steps["identify-patient"].status'), 'active');
-	for (let i = 0; i < 7; i++) {
-		await waitFor('pendingSpeech.length === 1');
-		await run(() => pendingSpeech.shift().onend());
+	// A phrase that outlasts its 15 s speech watchdog (for example while a slow
+	// software-rendered screenshot runs) finishes by itself through the subtitle
+	// fallback, so consume whatever is pending until the conversation ends
+	// instead of assuming a fixed number of utterances.
+	const conversationDone = 'testApp.getSimulationSnapshot().currentStepId === "hand-hygiene-before-measurement"';
+	while (!await evaluate(conversationDone)) {
+		await waitFor(`pendingSpeech.length === 1 || ${conversationDone}`);
+		await run(() => pendingSpeech.shift()?.onend?.());
 	}
 	await waitFor('testApp.getSimulationSnapshot().currentStepId === "hand-hygiene-before-measurement"');
 	assert.equal(await evaluate('spokenLines.length'), 7);
