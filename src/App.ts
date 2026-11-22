@@ -20,6 +20,7 @@ import { HavokPlugin } from "@babylonjs/core/Physics/v2/Plugins/havokPlugin";
 import XR from "./scripts/xr";
 import { buildCuffSet } from "./scene/buildCuffSet";
 import { raiseChairArmrest, posePatientRightArm } from "./scene/adjustChairAndPatientArm";
+import { planPatientDressing } from "./scene/dressPatient";
 import { clinicalLayout, teleportFloorBounds, type StationId } from "./scene/clinicalLayout";
 
 const { patientStationOffset, supplyTableCenter, supplyPositions } = clinicalLayout;
@@ -457,11 +458,15 @@ export class App {
 			clinicalLayout.patient.rotationY,
 			"patient"
 		);
+		// Classify the clothing regions on the original vertices, before the arm is re-posed.
+		const dressing = planPatientDressing(scene, patient);
 		posePatientRightArm(patient);
 		for (const mesh of patient.getChildMeshes()) {
 			mesh.checkCollisions = true;
 			mesh.metadata = { assetId: "patient", logicalTarget: "patient" };
 		}
+		// Cloth shells are visual only: no collisions, picking or logical target.
+		dressing?.dress();
 
 		// Use the actual desktop height, not the model origin or an assumed desk height.
 		if (!table) throw new Error("Mesa de instrumentos não encontrada.");

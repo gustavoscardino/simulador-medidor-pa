@@ -70,6 +70,7 @@ export function raiseChairArmrest(chairRoot: TransformNode, deltaElevationY = 0.
 }
 
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
+import { MANNEQUIN_VERTEX_COUNT, RIGHT_ARM_FIRST_VERTEX, RIGHT_ARM_LAST_VERTEX, RIGHT_ARM_OUTER_VERTICES } from "./patientClothingRegions";
 
 /**
  * Re-poses the seated mannequin's right arm so that the forearm and hand
@@ -106,13 +107,13 @@ export function posePatientRightArm(patientRoot: TransformNode): void {
 		const totalVerts = pos.length / 3;
 
 		// Outer shoulder / tricep vertices in sitting_mannequin.glb that connect seamlessly with the arm
-		const outerArmIndices = new Set([993, 994, 995, 996, 997, 998, 1424, 1443, 1444]);
+		const outerArmIndices = new Set(RIGHT_ARM_OUTER_VERTICES);
 
 		for (let v = 0; v < totalVerts; v++) {
 			// Restrict displacement strictly to the right arm vertex group (1003..1338) and outer deltoid/tricep.
 			// This prevents any accidental movement of thigh, knee, or torso geometry.
-			const isArm = (totalVerts === 1464)
-				? ((v >= 1003 && v <= 1338) || outerArmIndices.has(v))
+			const isArm = (totalVerts === MANNEQUIN_VERTEX_COUNT)
+				? ((v >= RIGHT_ARM_FIRST_VERTEX && v <= RIGHT_ARM_LAST_VERTEX) || outerArmIndices.has(v))
 				: (origPos[v * 3] <= -0.11 && origPos[v * 3 + 2] >= 0.45 && origPos[v * 3 + 2] <= 1.05 && origPos[v * 3 + 1] >= -0.28);
 
 			if (!isArm) continue;
