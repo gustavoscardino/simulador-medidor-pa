@@ -94,6 +94,8 @@ export class InteractionManager {
 	private _dialogueOpen = false;
 	private _speaking = false;
 	private _spokenSubtitle = "";
+	/** Line spoken just before the current one, shown dimmed above it on the dialogue slate. */
+	private _previousSpokenLine = "";
 	private _speechTimer: ReturnType<typeof setTimeout> | null = null;
 	private _speechUtterance: SpeechSynthesisUtterance | null = null;
 	private _cancelSpeech: (() => void) | null = null;
@@ -1092,72 +1094,169 @@ export class InteractionManager {
 		this._xrPressureBoardRoot?.setEnabled(false);
 		this._renderXrSlate(0, "Modo de diálogo", text, "Paciente", "Paciente", null);
 		if (this._xrSlateTexture) {
-			const ctx = this._xrSlateTexture.getContext() as unknown as CanvasRenderingContext2D;
-			ctx.clearRect(0, 0, 1024, 512);
-			ctx.fillStyle = "#f4f6f1";
-			ctx.strokeStyle = "#1b5947";
-			ctx.lineWidth = 6;
-			ctx.beginPath();
-			ctx.roundRect(4, 4, 1016, 504, 28);
-			ctx.fill();
-			ctx.stroke();
-			// Green header and soft inset card echo the restart panel's controls.
-			ctx.save();
-			ctx.beginPath();
-			ctx.roundRect(7, 7, 1010, 498, 24);
-			ctx.clip();
-			ctx.fillStyle = "#1b5947";
-			ctx.fillRect(7, 7, 1010, 78);
-			ctx.restore();
-			ctx.fillStyle = "#ffffff";
-			ctx.font = "bold 25px 'Segoe UI', Arial, sans-serif";
-			ctx.fillText("CONVERSA COM O PACIENTE", 40, 55);
-			const topic = this._app.getSimulationSnapshot()?.currentStepId as SpokenTopic;
-			const topicIndex = spokenTopics.indexOf(topic);
-			if (topicIndex < 3) {
-				for (let index = 0; index < 3; index++) {
-					ctx.fillStyle = index <= topicIndex ? "#e2eee5" : "#538171";
-					ctx.beginPath();
-					ctx.roundRect(820 + index * 52, 36, 40, 10, 5);
-					ctx.fill();
-				}
-			}
-			ctx.fillStyle = "#173c34";
-			ctx.font = "bold 38px 'Segoe UI', Arial, sans-serif";
-			const titles: Record<SpokenTopic, string> = {
-				"identify-patient": "1 de 3 · Identificação",
-				"check-readiness": "2 de 3 · Condições de preparo",
-				"explain-and-rest": "3 de 3 · Orientações e repouso",
-				"inform-patient": "Comunicação do resultado",
-			};
-			ctx.fillText(this._spokenSubtitle ? titles[this._app.getSimulationSnapshot()?.currentStepId as SpokenTopic] ?? "Conversa com o paciente" : "Vamos conversar?", 40, 140);
-			ctx.fillStyle = "#e7eee5";
-			ctx.beginPath();
-			ctx.roundRect(32, 162, 960, 264, 20);
-			ctx.fill();
-			const isPatient = text.startsWith("Paciente:");
-			const speaker = text.startsWith("Profissional:") ? "PROFISSIONAL" : isPatient ? "PACIENTE" : "ORIENTAÇÃO";
-			ctx.fillStyle = "#1b5947";
-			ctx.font = "bold 23px 'Segoe UI', Arial, sans-serif";
-			ctx.fillText(speaker, 54, 204);
-			ctx.fillStyle = "#304e43";
-			ctx.font = "32px 'Segoe UI', Arial, sans-serif";
-			this._drawWrappedText(ctx, text.replace(/^(Profissional|Paciente):\s*/, ""), 54, 252, 916, 38);
-			ctx.strokeStyle = "#c7d4ca";
-			ctx.lineWidth = 2;
-			ctx.beginPath();
-			ctx.moveTo(40, 448);
-			ctx.lineTo(984, 448);
-			ctx.stroke();
-			ctx.fillStyle = "#51685e";
-			ctx.font = "25px 'Segoe UI', Arial, sans-serif";
-			ctx.fillText(this._spokenSubtitle ? "Vozes sintetizadas • acompanhe as legendas" : "Aproxime-se e olhe para o paciente • início automático", 40, 485);
+			this._drawSpokenDialogueCard(this._xrSlateTexture.getContext() as unknown as CanvasRenderingContext2D, text);
 			this._xrSlateTexture.update();
 		}
 		if (this._xrSlatePlane) {
-			this._xrSlatePlane.scaling.setAll(0.55);
+			this._xrSlatePlane.scaling.setAll(0.7);
 			this._xrSlatePlane.renderingGroupId = 3;
 		}
+	}
+
+	/** Splits text into lines no wider than maxWidth with the font currently set on ctx. */
+	private _wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+		const lines: string[] = [];
+		let line = "";
+		for (const word of text.split(" ")) {
+			const candidate = line ? `${line} ${word}` : word;
+			if (line && ctx.measureText(candidate).width > maxWidth) {
+				lines.push(line);
+				line = word;
+			} else {
+				line = candidate;
+			}
+		}
+		if (line) lines.push(line);
+		return lines;
+	}
+
+	/**
+	 * Chat-style dialogue slate: the professional speaks from the left in green,
+	 * the patient answers from the right in light grey, and the previous line stays
+	 * above, dimmed. Text is sized to fill the bubble so it stays readable in a headset.
+	 */
+	private _drawSpokenDialogueCard(ctx: CanvasRenderingContext2D, text: string): void {
+		const font = "'Segoe UI', Arial, sans-serif";
+		const width = 1024;
+		const height = 512;
+		ctx.clearRect(0, 0, width, height);
+		ctx.textBaseline = "alphabetic";
+
+		// Dark card: easier on the eyes in a headset than a bright panel.
+		ctx.fillStyle = "rgba(15, 38, 32, 0.97)";
+		ctx.strokeStyle = "#3f8f77";
+		ctx.lineWidth = 4;
+		ctx.beginPath();
+		ctx.roundRect(4, 4, width - 8, height - 8, 34);
+		ctx.fill();
+		ctx.stroke();
+		ctx.save();
+		ctx.beginPath();
+		ctx.roundRect(6, 6, width - 12, height - 12, 32);
+		ctx.clip();
+		ctx.fillStyle = "#1b5947";
+		ctx.fillRect(6, 6, width - 12, 80);
+		ctx.restore();
+
+		ctx.fillStyle = "#ffffff";
+		ctx.font = `bold 30px ${font}`;
+		ctx.fillText("Conversa com o paciente", 40, 58);
+
+		// Step pills: the three initial topics, or just the result announcement.
+		const topic = this._app.getSimulationSnapshot()?.currentStepId as SpokenTopic;
+		const topicIndex = spokenTopics.indexOf(topic);
+		const pills = topicIndex < 3 ? ["Identificação", "Preparo", "Orientações"] : ["Resultado"];
+		const activePill = topicIndex < 3 ? topicIndex : 0;
+		ctx.font = `bold 20px ${font}`;
+		const widths = pills.map(label => ctx.measureText(label).width + 30);
+		let pillX = width - 36 - widths.reduce((sum, w) => sum + w, 0) - (pills.length - 1) * 10;
+		pills.forEach((label, index) => {
+			const done = index < activePill;
+			const active = index === activePill;
+			ctx.fillStyle = active ? "#ffffff" : done ? "#2f7d66" : "rgba(255,255,255,0.0)";
+			ctx.strokeStyle = active ? "#ffffff" : done ? "#2f7d66" : "#74b39d";
+			ctx.lineWidth = 2;
+			ctx.beginPath();
+			ctx.roundRect(pillX, 34, widths[index], 36, 18);
+			ctx.fill();
+			ctx.stroke();
+			ctx.fillStyle = active ? "#14403a" : done ? "#ffffff" : "#b9dccf";
+			ctx.fillText(label, pillX + 15, 59);
+			pillX += widths[index] + 10;
+		});
+
+		const hasLine = Boolean(this._spokenSubtitle);
+		const speakerOf = (line: string): "professional" | "patient" | "narration" =>
+			line.startsWith("Profissional:") ? "professional" : line.startsWith("Paciente:") ? "patient" : "narration";
+		const bare = (line: string) => line.replace(/^(Profissional|Paciente):\s*/, "");
+		const bubbleWidth = 800;
+		const bubbleX = (speaker: ReturnType<typeof speakerOf>) => speaker === "professional" ? 36 : speaker === "patient" ? width - 36 - bubbleWidth : (width - bubbleWidth) / 2;
+		let top = 104;
+
+		if (!hasLine) {
+			ctx.fillStyle = "#e6f2ec";
+			ctx.font = `bold 40px ${font}`;
+			ctx.textAlign = "center";
+			ctx.fillText("Vamos conversar?", width / 2, 250);
+			ctx.fillStyle = "#9ec5b8";
+			ctx.font = `26px ${font}`;
+			ctx.fillText("Aproxime-se e olhe para o paciente", width / 2, 296);
+			ctx.textAlign = "left";
+		} else {
+			// Previous line, dimmed and truncated to two lines for context.
+			if (this._previousSpokenLine) {
+				const speaker = speakerOf(this._previousSpokenLine);
+				const lines = this._wrapLines((ctx.font = `24px ${font}`, ctx), bare(this._previousSpokenLine), bubbleWidth - 40);
+				const shown = lines.slice(0, 2);
+				if (lines.length > 2) shown[1] = shown[1].replace(/\s*\S*$/, "") + "…";
+				const boxHeight = 24 + shown.length * 30;
+				ctx.globalAlpha = 0.42;
+				ctx.fillStyle = speaker === "professional" ? "#2f7d66" : "#d9e4de";
+				ctx.beginPath();
+				ctx.roundRect(bubbleX(speaker), top, bubbleWidth, boxHeight, 22);
+				ctx.fill();
+				ctx.fillStyle = speaker === "professional" ? "#ffffff" : "#17342d";
+				shown.forEach((line, index) => ctx.fillText(line, bubbleX(speaker) + 20, top + 36 + index * 30));
+				ctx.globalAlpha = 1;
+				top += boxHeight + 14;
+			}
+
+			const speaker = speakerOf(this._spokenSubtitle);
+			const label = speaker === "professional" ? "PROFISSIONAL" : speaker === "patient" ? "PACIENTE" : "ORIENTAÇÃO";
+			const content = bare(text);
+			const available = 452 - top - 56;
+			let size = 27;
+			let lines: string[] = [];
+			for (const candidate of [44, 40, 36, 32, 29, 27]) {
+				ctx.font = `${candidate}px ${font}`;
+				lines = this._wrapLines(ctx, content, bubbleWidth - 48);
+				size = candidate;
+				if (lines.length * Math.round(candidate * 1.22) <= available) break;
+			}
+			const lineHeight = Math.round(size * 1.22);
+			const boxHeight = 56 + lines.length * lineHeight;
+			const x = bubbleX(speaker);
+			ctx.fillStyle = speaker === "professional" ? "#1f7a5f" : speaker === "patient" ? "#eef3ef" : "#294b43";
+			ctx.beginPath();
+			ctx.roundRect(x, top, bubbleWidth, boxHeight, 26);
+			ctx.fill();
+			// Tail pointing toward the speaker's side.
+			if (speaker !== "narration") {
+				const left = speaker === "professional";
+				ctx.beginPath();
+				ctx.moveTo(left ? x : x + bubbleWidth, top + 22);
+				ctx.lineTo(left ? x - 16 : x + bubbleWidth + 16, top + 36);
+				ctx.lineTo(left ? x : x + bubbleWidth, top + 50);
+				ctx.closePath();
+				ctx.fill();
+			}
+			ctx.font = `bold 20px ${font}`;
+			ctx.fillStyle = speaker === "professional" ? "#c8efe0" : speaker === "patient" ? "#2a6b57" : "#9ec5b8";
+			ctx.fillText(label, x + 24, top + 34);
+			ctx.font = `${speaker === "narration" ? "italic " : ""}${size}px ${font}`;
+			ctx.fillStyle = speaker === "patient" ? "#17342d" : "#ffffff";
+			lines.forEach((line, index) => ctx.fillText(line, x + 24, top + 34 + lineHeight * (index + 1)));
+		}
+
+		ctx.strokeStyle = "#2c5a4d";
+		ctx.lineWidth = 2;
+		ctx.beginPath();
+		ctx.moveTo(40, 462);
+		ctx.lineTo(width - 40, 462);
+		ctx.stroke();
+		ctx.fillStyle = "#8fb8aa";
+		ctx.font = `22px ${font}`;
+		ctx.fillText(hasLine ? "Áudio em português · acompanhe as legendas" : "A conversa começa automaticamente", 40, 492);
 	}
 
 	private _updateSpokenDialogue(): void {
@@ -1198,16 +1297,23 @@ export class InteractionManager {
 		void this._playSpokenTopic(this._app.getSimulationSnapshot()!.currentStepId as SpokenTopic);
 	}
 
+	/** Shows a new spoken line, keeping the one it replaces as context on the slate. */
+	private _showSpokenLine(text: string): void {
+		const shown = this._spokenSubtitle.replace(/ \(Áudio indisponível; acompanhe a legenda\.\)$/, "");
+		if (shown && shown !== text) this._previousSpokenLine = shown;
+		this._spokenSubtitle = text;
+	}
+
 	private _speak(text: string, useRecording = true): Promise<void> {
 		const recording = useRecording ? this._dialogueAudio.getClip(text, this._app.getSimulationSnapshot()?.config.patient.voiceProfile ?? "male") : undefined;
 		if (recording) {
-			this._spokenSubtitle = text;
+			this._showSpokenLine(text);
 			this._renderSpokenDialogue();
 			return this._dialogueAudio.play(recording).then(played => {
 				if (!played && !this._disposed) return this._speak(text, false);
 			});
 		}
-		this._spokenSubtitle = text;
+		this._showSpokenLine(text);
 		this._renderSpokenDialogue();
 		return new Promise(resolve => {
 			let finished = false;
@@ -1294,6 +1400,7 @@ export class InteractionManager {
 		}
 		this._speaking = false;
 		this._spokenSubtitle = "";
+		this._previousSpokenLine = "";
 		this._updateGuidance();
 	}
 
