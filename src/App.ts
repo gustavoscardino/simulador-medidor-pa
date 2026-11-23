@@ -21,6 +21,7 @@ import XR from "./scripts/xr";
 import { buildCuffSet } from "./scene/buildCuffSet";
 import { raiseChairArmrest, posePatientRightArm } from "./scene/adjustChairAndPatientArm";
 import { planPatientDressing } from "./scene/dressPatient";
+import { buildSupplyProps } from "./scene/buildSupplyProps";
 import { clinicalLayout, teleportFloorBounds, type StationId } from "./scene/clinicalLayout";
 
 const { patientStationOffset, supplyTableCenter, supplyPositions } = clinicalLayout;
@@ -513,6 +514,13 @@ export class App {
 		this._placeModelOnSurface(sphygmo, new Vector3(supplyTableCenter[0], trayTopY, supplyTableCenter[1]), "gauge");
 		this._placeModelOnSurface(stethoscope, new Vector3(supplyPositions.stethoscope[0], trayTopY, supplyPositions.stethoscope[1]), "stethoscope");
 		this._placeModelOnSurface(sanitizer, new Vector3(supplyPositions.sanitizer[0], desktopY, supplyPositions.sanitizer[1]), "hygiene-station");
+
+		// Alcohol 70% and cotton for the stethoscope, and the measuring tape on the counter.
+		counter?.computeWorldMatrix(true);
+		buildSupplyProps(scene, {
+			trayTopY,
+			counterTopY: counter?.getBoundingInfo().boundingBox.maximumWorld.y ?? desktopY,
+		});
 
 		// Ground plane for WebXR floor teleportation
 		const ground = CreateGround("ground", { width: 10, height: 10 }, scene);

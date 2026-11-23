@@ -50,6 +50,17 @@ export const clinicalLayout = {
 		sanitizer: [-1.23, -1.90], stethoscope: [-0.97, -1.90], record: [-0.67, -1.90],
 	} satisfies Record<string, [number, number]>,
 
+	/**
+	 * Alcohol 70% and cotton sit in the two free gaps of the supply tray (between the
+	 * sanitizer and the stethoscope, and in front of the sanitizer); the measuring tape
+	 * lies on the counter at the end of the supply table. X/Z in metres, heights from the surfaces.
+	 */
+	supplyProps: {
+		alcohol: [-1.132, -1.95] as [number, number],
+		cotton: [-1.23, -1.785] as [number, number],
+		tape: { x: -0.34, z: -1.64, rotationY: -0.25 },
+	},
+
 	chair: { position: [-1.15, 0.02, -1.25] as Vec3, rotationY: Math.PI / 2, scale: 0.035 },
 	patient: { position: [-1.04, 0.332, -1.095] as Vec3, rotationY: Math.PI / 2, scale: 1.0 },
 
