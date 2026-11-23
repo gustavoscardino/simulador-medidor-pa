@@ -18,6 +18,7 @@ import type { Observer } from "@babylonjs/core/Misc/observable";
 import type { Nullable } from "@babylonjs/core/types";
 import type { App } from "../App";
 import { splitSphygmomanometer } from "../scene/splitSphygmomanometer";
+import { ChestpieceVisual } from "../scene/ChestpieceVisual";
 import { clinicalLayout, type StationId } from "../scene/clinicalLayout";
 import { SimulationAudio } from "./SimulationAudio";
 import { RestartPanel } from "./RestartPanel";
@@ -59,6 +60,8 @@ const pressureInteractionSteps = [
 ];
 
 export class InteractionManager {
+	/** Chestpiece resting on the cubital fossa during auscultation (the real stethoscope is worn). */
+	private _chestpiece: ChestpieceVisual;
 	private _visualMotions: Array<{ node: TransformNode | Mesh; from: Vector3; to: Vector3; startedAt: number; duration: number }> = [];
 	private _scene: Scene;
 	private _app: App;
@@ -113,6 +116,7 @@ export class InteractionManager {
 	public constructor(scene: Scene, app: App) {
 		this._scene = scene;
 		this._app = app;
+		this._chestpiece = new ChestpieceVisual(scene);
 		this._initTargetArrow();
 		this._initXrSlate();
 		this._initXrPressureBoard();
@@ -167,9 +171,31 @@ export class InteractionManager {
 				// The learner wears the earpieces; there is no learner avatar to render them on.
 				stethoscope?.setEnabled(false);
 				break;
+			case "chestpiece-placed":
+				this._chestpiece.show(this._cubitalFossaPosition());
+				break;
+			case "remaining-air-released":
+			case "three-values-recorded":
+				// Auscultation is over: the chestpiece leaves the arm before the cuff comes off.
+				this._chestpiece.hide();
+				break;
 		}
 	}
 
+	/**
+	 * The cubital fossa lies just below the cuff (2-3 cm under its lower edge, toward the
+	 * elbow). The fitted cuff is already aligned to the posed arm, so measure from it; the
+	 * forearm anchors are only approximate. The cuff's local up axis runs toward the shoulder.
+	 */
+	private _cubitalFossaPosition(): Vector3 {
+		const cuff = this._scene.getMeshByName("fitted-cuff-sleeve");
+		if (!cuff) return this._resolveTargetPosition("patient-arm", "chestpiece-placed");
+		cuff.computeWorldMatrix(true);
+		const towardShoulder = cuff.getDirection(Vector3.Up()).normalize();
+		const halfCuff = 0.065;
+		const belowCuff = 0.045; // clears the 2.4 cm chestpiece radius with a little room
+		return cuff.getAbsolutePosition().subtract(towardShoulder.scale(halfCuff + belowCuff));
+	}
 	private _moveSphygmomanometerNearPatient(): void {
 		if (this._sphygmomanometerPositioned) return;
 		const snapshot = this._app.getSimulationSnapshot();
@@ -323,6 +349,7 @@ export class InteractionManager {
 			time += 0.04;
 			this._updateVisualMotions();
 			this._updateSpokenDialogue();
+			this._chestpiece.update();
 			if (this._instrumentFeedback) {
 				const { mesh, rest, rotation, startedAt } = this._instrumentFeedback;
 				const progress = Math.min(1, (performance.now() - startedAt) / 180);
@@ -2069,6 +2096,7 @@ export class InteractionManager {
 		this._measurementStand = null;
 		this._cuffHoses?.dispose(false, true);
 		this._cuffHoses = null;
+		this._chestpiece.dispose();
 		this._arrowRoot?.dispose();
 		this._arrowRoot = null;
 		this._dialogueTriggerMesh?.dispose();

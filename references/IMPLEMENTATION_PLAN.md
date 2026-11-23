@@ -131,8 +131,8 @@ Build this stage as small visual work packages. The initial procedural blockout 
 - [x] Soap dispenser (`Soap_blinn1_0`) and glove box dispenser integrated on the counter wall.
 - [x] Integrate dedicated hand sanitizer pump model ([`assets/Models/hand_sanitizer.glb`](../assets/Models/hand_sanitizer.glb)) positioned on the consultation desk next to the tray (surface center `[-2.04, ~0.978, -0.62]`).
 - [x] Correct the sanitizer's provisional placement as part of task (1): verify its visible base rests on the intended surface, its scale/orientation is appropriate, and its pump is visible and reachable.
-- [ ] Add 70% alcohol container and cotton for stethoscope disinfection (checklist step 2).
-- [ ] Add legible Portuguese labels where needed, including “Álcool 70%”. Distinguish instrument disinfectant from the hand-hygiene station.
+- [x] Add 70% alcohol container and cotton for stethoscope disinfection (checklist step 2). Delivered 2026-11-22 in `src/scene/buildSupplyProps.ts`: a labelled bottle and a cotton dish in the two free gaps of the supply tray; either one performs the step 2 disinfection actions.
+- [x] Add legible Portuguese labels where needed, including “Álcool 70%”. Distinguish instrument disinfectant from the hand-hygiene station. (Blue-capped “ÁLCOOL 70%” bottle and “ALGODÃO” dish, distinct from the hand sanitizer pump.)
 
 **Deliverable / acceptance:** each preparation item is visually recognizable, correctly scaled, and available as an independent asset. Hygiene and disinfection completion logic remains in later stages.
 
@@ -158,7 +158,7 @@ Build this stage as small visual work packages. The initial procedural blockout 
 
 - [x] Rigged stethoscope model loaded on the consultation desk tray (`stethoscope-root` at surface center `[-2.04, ~0.998, -1.17]`, using [`assets/Models/rigged_stethoscope.glb`](../assets/Models/rigged_stethoscope.glb)).
 - [ ] Set up tray and auscultation arrangements, with anchors for bell or diaphragm placement at either cubital region and provision for later earpiece placement.
-- [ ] Build the measuring tape with legible centimeter markings and loose/wrapped representations that fit the upper arm at its midpoint.
+- [ ] Build the measuring tape with legible centimeter markings and loose/wrapped representations that fit the upper arm at its midpoint. Partly delivered 2026-11-22: a loose yellow tape with a 0-20 cm ribbon lies on the counter as non-pickable scenery; a wrapped-on-arm form is not needed while step 9 stays pre-established.
 
 **Deliverable / acceptance:** both instruments can be previewed in their storage and clinical positions without obscuring important anatomy. Grabbing, circumference validation, and audio belong to later stages.
 
@@ -250,7 +250,7 @@ Implement steps 14–22 with interactive visual and auditory auscultatory mechan
     - Phase IV: Distinct muffling of sounds (4–5 mmHg above phase V).
     - Phase V (Diastolic): Complete cessation/disappearance of sounds (or persistent muffling to zero in persistent sounds branch).
   - Gate audio playback to active auscultation (stethoscope earpieces placed and chestpiece on cubital fossa).
-- [ ] **Stethoscope Manipulation & Cubital Placement:** Visual chestpiece positioning onto the cubital fossa proxy during auscultation.
+- [x] **Stethoscope Manipulation & Cubital Placement:** Visual chestpiece positioning onto the cubital fossa proxy during auscultation. Delivered 2026-11-22 (`src/scene/ChestpieceVisual.ts`): after accepted chestpiece placement a chestpiece rests on the skin just below the cuff with a tube to the learner, and leaves when the air is released.
 - [ ] **Interaction and movement feedback:** Make item movement follow accepted learner actions, beginning with stethoscope pickup and placement. Cuff visual changes are deferred.
 
 **Acceptance:** gauge needle and synthesized Korotkoff sounds remain synchronized with scenario pressure values and deflation rate.
