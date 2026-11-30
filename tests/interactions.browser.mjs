@@ -2,7 +2,7 @@
 // launched with --remote-debugging-port=9224 (override with INSTRUMENT_BROWSER_URL /
 // INSTRUMENT_APP_URL). Covers the object and patient interactions: split preparation
 // questions with case answers, neutral unguided controls, the palpatory estimate,
-// fingertip holds, chestpiece contact, proximity highlight and patient reactions.
+// fingertip holds, proximity highlight and patient reactions.
 import assert from "node:assert/strict";
 
 const browserUrl = process.env.INSTRUMENT_BROWSER_URL ?? "http://127.0.0.1:9224";
@@ -229,20 +229,6 @@ try {
 	await leave();
 	assert.equal((await hold("fossa", 1100)).action, "rapid-inflation-increment");
 
-	// --- 3: with tracked hands, the beats need a hand on the chestpiece.
-	assert.deepEqual(await run(() => {
-		const manager = testApp.getInteractionManager();
-		const fossa = manager._cubitalFossa();
-		const frame = point => manager.handleInstrumentHandFrame({ handId: "right", wrist: null, palm: point, indexTip: point, indexExtended: false, gesture: openHand, now: (window.fakeNow += 50) });
-		frame(fossa.add(new fossa.constructor(0.4, 0, 0)));
-		manager.updatePressureDisplay(0);
-		const away = manager._chestpieceContact;
-		const hint = manager._xrPressureBoardInstruction;
-		frame(fossa.clone());
-		manager.updatePressureDisplay(0);
-		return { away, hint: hint.includes("campânula"), on: manager._chestpieceContact };
-	}), { away: 0, hint: true, on: 1 });
-
 	// --- 9: a hand near any interactable highlights it, the next step or not.
 	assert.deepEqual(await run(() => {
 		const manager = testApp.getInteractionManager(), scene = testApp._scene;
@@ -297,7 +283,7 @@ try {
 	}), { morph: 3, rings: 1, pulses: 1, cotton: false });
 
 	assert.deepEqual(errors, [], "no page exceptions");
-	console.log("Interaction checks passed: split readiness questions with case answers and extended rest, cotton then chestpiece, neutral unguided controls, palpatory estimate with complaint and pulse cue, fingertip holds, chestpiece contact, proximity highlight, breathing and head turn, reset.");
+	console.log("Interaction checks passed: split readiness questions with case answers and extended rest, cotton then chestpiece, neutral unguided controls, palpatory estimate with complaint and pulse cue, fingertip holds, proximity highlight, breathing and head turn, reset.");
 } finally {
 	socket.close();
 }

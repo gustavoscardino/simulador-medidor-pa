@@ -102,8 +102,6 @@ const slateLocal = (px: number, py: number): [number, number] => [(px / 1024 - 0
 const touchRadius = { wrist: 0.06, fossa: 0.05, cotton: 0.06, bell: 0.05, earpiece: 0.05 } as const;
 const touchHoldMs = { wrist: 1000, fossa: 1000, cotton: 400, bell: 400, earpiece: 400 } as const;
 type TouchSite = keyof typeof touchRadius;
-/** A tracked hand within this distance (m) of the cubital fossa keeps the chestpiece on the artery. */
-const chestpieceContactRadius = 0.09;
 /** An interactable this close (m) to a fingertip or palm is highlighted. */
 const proximityRadius = 0.12;
 /** Pressure board control row, in texture pixels (768 × 512 on a 0.54 × 0.36 surface). */
@@ -190,8 +188,6 @@ export class InteractionManager {
 	private _flash: { meshes: Mesh[]; until: number } | null = null;
 	private _overlaid = new Set<Mesh>();
 	private _fossaPosition: Vector3 | null = null;
-	/** 1 while the chestpiece rests on the artery (always on desktop); 0 when a tracked hand moved away. */
-	private _chestpieceContact = 1;
 	private _complaintArmed = true;
 	private _feedbackState: { message: string; isSuccess: boolean; until: number } | null = null;
 
@@ -220,8 +216,7 @@ export class InteractionManager {
 
 	public updatePressureDisplay(pressure: number): void {
 		const snapshot = this._app.getSimulationSnapshot();
-		this._updateChestpieceContact(snapshot);
-		this._audio.updateKorotkoff(snapshot, pressure, this._chestpieceContact);
+		this._audio.updateKorotkoff(snapshot, pressure);
 		this._checkOverInflation(snapshot, pressure);
 		const pulseState = this._guidanceCard?.querySelector("#hud-pulse-state");
 		if (pulseState && snapshot) pulseState.textContent = pressure < snapshot.config.pressure.systolic ? "palpável" : "ausente";
@@ -549,20 +544,6 @@ export class InteractionManager {
 		// The fitted cuff does not move during a session.
 		this._fossaPosition ??= this._cubitalFossaPosition();
 		return this._fossaPosition;
-	}
-
-	/** With tracked hands, the beats are clear only while a hand keeps the chestpiece on the artery. */
-	private _updateChestpieceContact(snapshot: SessionState | null): void {
-		const hands = this._freshHands();
-		let contact = 1;
-		if (hands.length && snapshot?.observations["place-bell:chestpiece-placed"] !== undefined) {
-			const fossa = this._cubitalFossa();
-			contact = hands.some(hand => Vector3.Distance(hand.palm, fossa) < chestpieceContactRadius
-				|| (hand.tip !== null && Vector3.Distance(hand.tip, fossa) < chestpieceContactRadius)) ? 1 : 0;
-		}
-		if (contact === this._chestpieceContact) return;
-		this._chestpieceContact = contact;
-		if (this._xrPressureBoardActive) this._updateGuidance();
 	}
 
 	/** The patient complains once per inflation when the cuff squeezes far beyond their systolic. */
@@ -2174,8 +2155,6 @@ export class InteractionManager {
 				? "Pegue primeiro o algodão com álcool 70% na bandeja."
 				: action.type === "chestpiece-disinfected" ? "Passe o algodão na campânula/diafragma." : "Agora passe o algodão nas olivas."}</p>
 		` : "";
-		const contactLost = pressurePhase && auscultating && this._chestpieceContact === 0;
-		const contactHtml = contactLost ? `<p class="step-detail step-pressure-guidance">Apoie a mão livre sobre a campânula, na fossa cubital, para ouvir as batidas.</p>` : "";
 		// Without guidance, the controls stay the same through the measurement and reveal nothing about the step.
 		const neutralHtml = !guided && pressurePhase ? `
 			<div class="step-actions-row">
@@ -2209,7 +2188,6 @@ export class InteractionManager {
 		this._xrPressureBoardRoot?.setEnabled(pressureBoardActive);
 		this._xrPressureBoardInstruction = !pressureBoardActive
 			? "Acompanhe a leitura do manguito durante a medição."
-			: contactLost ? "Apoie a mão livre sobre a campânula para ouvir as batidas."
 			: !guided ? "Use a pera e a válvula; anote a leitura no momento certo."
 			: action.type === "pulse-disappeared" ? "Infle com a pera até o pulso radial desaparecer."
 			: isPumpingStep ? "Segure a pera; afrouxe e aperte para inflar." : "Toque a válvula com o indicador da mão livre.";
@@ -2256,7 +2234,6 @@ export class InteractionManager {
 			${firstSoundHint}
 			${disinfectionHtml}
 			${estimateGuidanceHtml}
-			${contactHtml}
 			${inflationHtml}
 			${deflationControlHtml}
 			${inflationGuidanceHtml}

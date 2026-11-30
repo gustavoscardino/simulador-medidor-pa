@@ -14,11 +14,7 @@ export class SimulationAudio {
 	private _nextKorotkoffBeatAt = 0;
 	private _korotkoffListening = false;
 
-	/**
-	 * @param contact 1 while the chestpiece rests on the artery; lower values
-	 * (a hand-tracked learner moved the chestpiece away) muffle the beats.
-	 */
-	public updateKorotkoff(snapshot: SessionState | null, pressure: number, contact = 1): void {
+	public updateKorotkoff(snapshot: SessionState | null, pressure: number): void {
 		const placedEarpieces = Boolean(snapshot?.observations["place-earpieces:earpieces-placed"]);
 		const placedChestpiece = Boolean(snapshot?.observations["place-bell:chestpiece-placed"]);
 		const listening = Boolean(snapshot && placedEarpieces && placedChestpiece
@@ -47,11 +43,11 @@ export class SimulationAudio {
 		else if (pressure > systolic - (systolic - diastolic) * 0.35) phase = "II";
 		else if (pressure > phaseFourStart) phase = "III";
 		else phase = "IV";
-		this._playKorotkoffBeat(phase, contact);
+		this._playKorotkoffBeat(phase);
 		this._nextKorotkoffBeatAt = now + 60 / 72;
 	}
 
-	private _playKorotkoffBeat(phase: KorotkoffPhase, contact: number): void {
+	private _playKorotkoffBeat(phase: KorotkoffPhase): void {
 		const ctx = this._audioCtx;
 		if (!ctx || ctx.state !== "running") return;
 		const settings = {
@@ -77,11 +73,9 @@ export class SimulationAudio {
 		const gain = ctx.createGain();
 		source.buffer = buffer;
 		filter.type = "bandpass";
-		// Away from the artery only a faint, dull thud reaches the earpieces.
-		const touching = contact >= 0.5;
-		filter.frequency.setValueAtTime(touching ? settings.cutoff : settings.cutoff * 0.35, start);
+		filter.frequency.setValueAtTime(settings.cutoff, start);
 		filter.Q.setValueAtTime(settings.q, start);
-		gain.gain.setValueAtTime(settings.level * (touching ? 1 : 0.15), start);
+		gain.gain.setValueAtTime(settings.level, start);
 		gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
 		source.connect(filter);
 		filter.connect(gain);
