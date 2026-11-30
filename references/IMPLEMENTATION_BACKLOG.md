@@ -363,6 +363,14 @@ Ten follow-ups from the interaction review, on branch `feat/interacoes-objetos-p
 
 **Not validated:** anything on a physical headset — hold timing and radii with real hand tracking, whether the 9 cm contact radius is comfortable while the other hand works the bulb, the head turn and breathing on the real model at distance, the overlay colours, and the haptic pulses on real controllers. The patient's spoken complaint uses browser speech, not a recorded clip.
 
+## Pressure board on the patient's left, pressed with a fingertip (2026-11-30, B10/B14) — implemented; headset review pending
+
+**Requested:** move the pressure-recording board to the patient's other side (left) and make its options easier to select, for example with a finger.
+
+**Implementation:** the board no longer hangs above the instrument stand by the measured right arm. Its position and size come from `clinicalLayout.pressureBoard` (`[-1.30, 1.22, -0.58]`, scale 0.7, about 41 × 28 cm), in front of the patient's left side near the `esquerdo` station, and it still turns to face the learner. The gauge was made smaller so the buttons grew from 66 to 112 texture pixels tall (each about 11 × 5.5 cm with three buttons). With tracked hands, a pointing fingertip within 7 cm of a button lights it, touching the surface (within 1.5 cm) presses it once, and the finger must leave before it presses again; controllers vibrate on a press. Pinch-ray selection and desktop controls are unchanged. Code: `InteractionManager._updateBoardPoke`.
+
+**Validation:** `tests/interactions.browser.mjs` checks that the board is on the opposite side from the right wrist, that hovering lights the button and that one touch presses it exactly once (an early "Anotar leitura", recorded as one error). Type check, unit tests, build and the other browser checks pass. Inspected desktop screenshots from above and from the left (Chromium 157 headless/SwiftShader). **Not validated on a headset:** reach from where the learner stands during auscultation (the board is about 1 m from the right-arm station, so a fingertip press means stepping toward the patient's left; the pinch ray still works from there), press depth and accidental presses.
+
 ## Email/PDF task status crosswalk (2026-11-30)
 
 This is the current status list for the pending tasks. The November 26 email list renumbered several items from the November 23 `Project_backlog.pdf`; the PDF IDs are included below so the records can be matched. “Implemented” means the code path exists and has the listed evidence; it does not imply headset acceptance or clinical approval.

@@ -76,6 +76,12 @@ export const clinicalLayout = {
 	soapDispenser: [0.792, 1.272, -2.391] as Vec3,
 	dialogueApproachRadius: 1.6,
 	dialogueTrigger: [-1.84, 1.85, -1.095] as Vec3,
+	/**
+	 * Pressure board (gauge reading and measurement controls) on the patient's left,
+	 * opposite the measured right arm and its instrument stand, at standing hand height.
+	 * Scale 0.7 makes it about 41 × 28 cm, with buttons large enough to press with a fingertip.
+	 */
+	pressureBoard: { position: [-1.30, 1.22, -0.58] as Vec3, scale: 0.7 },
 	/** General XR guidance slate, offset from the wall behind the sanitizer. */
 	xrSlate: [-2.3, 1.85, -0.62] as Vec3,
 	/** Restart/mode panel on the empty front wall (+Z), facing into the room. */

@@ -106,6 +106,11 @@ type TouchSite = keyof typeof touchRadius;
 const chestpieceContactRadius = 0.09;
 /** An interactable this close (m) to a fingertip or palm is highlighted. */
 const proximityRadius = 0.12;
+/** Pressure board control row, in texture pixels (768 × 512 on a 0.54 × 0.36 surface). */
+const boardRow = { top: 372, height: 112, left: 36, width: 696, gap: 16 };
+/** Fingertip press on a board button: how close to the surface (m) counts as touching, and as hovering. */
+const boardPressDepth = 0.015;
+const boardHoverDepth = 0.07;
 /** Pressure above the patient's systolic at which they complain about the cuff. */
 const complaintMargin = 40;
 
@@ -130,6 +135,11 @@ export class InteractionManager {
 	private _xrPressureBoardControls: Array<{ label: string; logicalTarget: string }> = [];
 	private _xrPressureBoardActive = false;
 	private _xrPressureBoardInstruction = "";
+	/** Board button each hand's fingertip is touching (-1 for none), so a press fires once. */
+	private _boardPressByHand = new Map<string, number>();
+	private _boardHoverByHand = new Map<string, number>();
+	private _xrPressureBoardHover = -1;
+	private _boardPressedAt = 0;
 	private _xrPressureBoardLastPressure = Number.NaN;
 	private _sphygmomanometerPositioned = false;
 	private _instrumentControls: Mesh[] = [];
@@ -350,13 +360,61 @@ export class InteractionManager {
 			this._handPoints.set(frame.handId, { tip: frame.indexTip?.clone() ?? null, palm: frame.palm.clone(), seenAt: performance.now() });
 		} else this._handPoints.delete(frame.handId);
 		this._updateTouchHold(frame);
+		this._updateBoardPoke(frame);
 		return this._handInstruments?.update(frame) ?? false;
 	}
 
 	public handleInstrumentHandLost(handId: string): void {
 		this._handPoints.delete(handId);
+		this._boardPressByHand.delete(handId);
+		this._boardHoverByHand.delete(handId);
+		this._refreshBoardHover();
 		if (this._touchHold?.handId === handId) this._cancelTouchHold();
 		this._handInstruments?.handLost(handId);
+	}
+
+	/**
+	 * Pressing a board button with a pointing fingertip: hovering lights the button,
+	 * touching its surface presses it once, and the finger must leave before it presses again.
+	 */
+	private _updateBoardPoke(frame: InstrumentHandFrame): void {
+		const root = this._xrPressureBoardRoot;
+		const tip = frame.indexTip;
+		let hover = -1;
+		let touching = -1;
+		if (frame.gesture.tracked && tip && frame.indexExtended !== false && root?.isEnabled() && this._xrPressureBoardActive) {
+			const scale = root.scaling.x;
+			const halfHeight = (boardRow.height / 512) * 0.36 / 2;
+			this._xrPressureBoardTargets.forEach((target, index) => {
+				if (!target.isEnabled()) return;
+				// Plane space: x spans ±0.5 of the button, y ±halfHeight, z points away from the readable side.
+				const local = Vector3.TransformCoordinates(tip, target.computeWorldMatrix(true).clone().invert());
+				if (Math.abs(local.x) > 0.55 || Math.abs(local.y) > halfHeight * 1.3) return;
+				const depth = local.z * scale; // negative in front of the surface
+				if (depth < -boardHoverDepth || depth > 0.04) return;
+				hover = index;
+				if (depth > -boardPressDepth) touching = index;
+			});
+		}
+		this._boardHoverByHand.set(frame.handId, hover);
+		this._refreshBoardHover();
+		const previous = this._boardPressByHand.get(frame.handId) ?? -1;
+		this._boardPressByHand.set(frame.handId, touching);
+		if (touching < 0 || touching === previous || frame.now - this._boardPressedAt < 350) return;
+		this._boardPressedAt = frame.now;
+		this._app.pulseHaptics(0.3, 25);
+		this.handleMeshInteraction(this._xrPressureBoardTargets[touching]);
+	}
+
+	private _refreshBoardHover(): void {
+		const hover = [...this._boardHoverByHand.values()].find(index => index >= 0) ?? -1;
+		if (hover === this._xrPressureBoardHover) return;
+		this._xrPressureBoardHover = hover;
+		if (!this._xrPressureBoardActive) return;
+		const pressure = Number.isFinite(this._xrPressureBoardLastPressure)
+			? this._xrPressureBoardLastPressure
+			: this._app.getSimulationSnapshot()?.instruments.cuffPressure ?? 0;
+		this._renderXrPressureBoard(pressure);
 	}
 
 	/** Hands seen in the last few frames; empty on desktop and with controllers. */
@@ -903,10 +961,9 @@ export class InteractionManager {
 		targetMaterial.emissiveColor = Color3.White();
 		targetMaterial.alpha = 0.001;
 		targetMaterial.disableDepthWrite = true;
-		// Control row: texture y 414–480 of 512 on a 0.36 m tall surface.
-		const rowCenterY = 0.18 - (447 / 512) * 0.36;
+		const rowCenterY = 0.18 - ((boardRow.top + boardRow.height / 2) / 512) * 0.36;
 		for (let index = 0; index < 3; index++) {
-			const target = CreatePlane(`xr-pressure-board-control-${index}`, { width: 1, height: (66 / 512) * 0.36 }, this._scene);
+			const target = CreatePlane(`xr-pressure-board-control-${index}`, { width: 1, height: (boardRow.height / 512) * 0.36 }, this._scene);
 			target.parent = root;
 			target.position.set(0, rowCenterY, -0.022);
 			target.material = targetMaterial;
@@ -922,11 +979,9 @@ export class InteractionManager {
 	private _positionXrPressureBoard(): void {
 		const root = this._xrPressureBoardRoot;
 		if (!root) return;
-		const stand = this._measurementStand;
-		if (!stand) return;
-		root.scaling.setAll(0.32);
-		// Keep the complete panel above the back edge of the stand, not the arm.
-		root.position.copyFrom(stand.position).addInPlace(new Vector3(0, 0.34, -0.10));
+		// On the patient's left, clear of the measured arm and the instrument stand.
+		root.scaling.setAll(clinicalLayout.pressureBoard.scale);
+		root.position.fromArray(clinicalLayout.pressureBoard.position);
 		this._facePressureBoardToLearner();
 	}
 
@@ -963,7 +1018,7 @@ export class InteractionManager {
 		ctx.textAlign = "center";
 		ctx.font = "bold 30px 'Segoe UI', Arial, sans-serif";
 		ctx.fillText("PRESSÃO NO MANGUITO", 384, 58);
-		const cx = 384, cy = 285, radius = 180;
+		const cx = 384, cy = 252, radius = 150;
 		ctx.strokeStyle = "#c8d8dc";
 		ctx.lineWidth = 5;
 		ctx.beginPath();
@@ -979,9 +1034,9 @@ export class InteractionManager {
 		}
 		ctx.fillStyle = "#ffffff";
 		ctx.font = "bold 24px 'Segoe UI', Arial, sans-serif";
-		ctx.fillText("0", cx - radius + 12, 310);
-		ctx.fillText("150", cx, 310);
-		ctx.fillText("300", cx + radius - 12, 310);
+		ctx.fillText("0", cx - radius + 12, cy + 26);
+		ctx.fillText("150", cx, cy + 26);
+		ctx.fillText("300", cx + radius - 12, cy + 26);
 		const value = Math.max(0, Math.min(300, pressure));
 		const needleAngle = Math.PI + (value / 300) * Math.PI;
 		ctx.strokeStyle = "#ff5b55";
@@ -996,26 +1051,30 @@ export class InteractionManager {
 		ctx.fill();
 		ctx.fillStyle = "#ffffff";
 		ctx.font = "bold 30px 'Segoe UI', Arial, sans-serif";
-		ctx.fillText(`${Math.round(value)} mmHg`, cx, 355);
-		ctx.textAlign = "left";
+		ctx.fillText(`${Math.round(value)} mmHg`, cx, 318);
 		ctx.fillStyle = "#ffffff";
-		ctx.font = "20px 'Segoe UI', Arial, sans-serif";
-		this._drawWrappedText(ctx, this._xrPressureBoardInstruction || "Acompanhe a pressão do manguito.", 36, 390, 696, 25);
+		ctx.font = "21px 'Segoe UI', Arial, sans-serif";
+		ctx.fillText(this._xrPressureBoardInstruction || "Acompanhe a pressão do manguito.", cx, 356, 696);
+		ctx.textAlign = "left";
 
 		// Lay the controls out in equal widths across the row, each over its own target.
 		const controls = this._xrPressureBoardControls.slice(0, this._xrPressureBoardTargets.length);
-		const gap = 16;
-		const width = controls.length ? (696 - gap * (controls.length - 1)) / controls.length : 0;
-		ctx.font = `bold ${controls.length > 2 ? 20 : 23}px 'Segoe UI', Arial, sans-serif`;
+		const { top, height, left, gap } = boardRow;
+		const width = controls.length ? (boardRow.width - gap * (controls.length - 1)) / controls.length : 0;
+		ctx.font = `bold ${controls.length > 2 ? 22 : 26}px 'Segoe UI', Arial, sans-serif`;
 		controls.forEach((control, index) => {
-			const x = 36 + index * (width + gap);
-			ctx.fillStyle = "#08765A";
+			const x = left + index * (width + gap);
+			const hovered = index === this._xrPressureBoardHover;
+			ctx.fillStyle = hovered ? "#12A37E" : "#08765A";
+			ctx.strokeStyle = hovered ? "#FFFFFF" : "#2FBF97";
+			ctx.lineWidth = hovered ? 5 : 2;
 			ctx.beginPath();
-			ctx.roundRect(x, 414, width, 66, 12);
+			ctx.roundRect(x, top, width, height, 16);
 			ctx.fill();
+			ctx.stroke();
 			ctx.fillStyle = "#FFFFFF";
 			ctx.textAlign = "center";
-			ctx.fillText(control.label, x + width / 2, 455, width - 16);
+			ctx.fillText(control.label, x + width / 2, top + height / 2 + 9, width - 16);
 		});
 		ctx.textAlign = "left";
 		texture.update();
@@ -1024,7 +1083,7 @@ export class InteractionManager {
 			const control = controls[index];
 			target.setEnabled(Boolean(control));
 			if (!control) return;
-			const x = 36 + index * (width + gap);
+			const x = left + index * (width + gap);
 			target.metadata = { logicalTarget: control.logicalTarget };
 			target.position.x = ((x + width / 2) / 768 - 0.5) * 0.54;
 			target.scaling.x = (width / 768) * 0.54;
