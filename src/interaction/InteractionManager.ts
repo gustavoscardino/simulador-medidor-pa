@@ -21,12 +21,17 @@ import { splitSphygmomanometer } from "../scene/splitSphygmomanometer";
 import { ChestpieceVisual } from "../scene/ChestpieceVisual";
 import { clinicalLayout, type StationId } from "../scene/clinicalLayout";
 import { SimulationAudio } from "./SimulationAudio";
+import { PatientReactions } from "../scene/PatientReactions";
+import { CreateTorus } from "@babylonjs/core/Meshes/Builders/torusBuilder";
+// Side effect: mesh.renderOverlay needs the outline renderer component.
+import "@babylonjs/core/Rendering/outlineRenderer";
 import { RestartPanel } from "./RestartPanel";
 import { renderDebriefHtml, timingLabel } from "./debriefView";
 import { buildDebrief, type DebriefReport } from "../simulation/debrief";
 import { auscultatoryScenario } from "../simulation/auscultatoryScenario";
 import { clinicalParameters, eligibleCuffs, requiredMaterials } from "../simulation/clinicalParameters";
-import type { ActionDefinition, CommunicationRecord, InteractionEvent, MeasurementRecord, SessionState, StepDefinition } from "../simulation/types";
+import type { ActionDefinition, CommunicationRecord, DialogueTopic, InteractionEvent, MeasurementRecord, SessionState, StepDefinition } from "../simulation/types";
+import { readinessObservationKeys } from "../simulation/readiness";
 
 interface TargetMeta {
 	label: string;
@@ -59,6 +64,51 @@ const pressureInteractionSteps = [
 	"inflate-for-auscultation", "start-deflation", "identify-systolic", "identify-diastolic", "confirm-disappearance", "persistent-sounds",
 ];
 
+/** Palpatory estimate actions during which the cuff is pumped and deflated (item 14). */
+const palpatoryPressureActions = ["pulse-disappeared", "slow-deflation-performed", "pulse-reappearance-recorded", "estimation-air-released"];
+
+/** Highest pressure the gauge shows; the palpatory inflation stops there. */
+const maxGaugePressure = 300;
+
+/** Meshes of rigged_stethoscope.glb, named by the loader as "<prefix>_<node>". */
+const stethoscopeParts = {
+	bell: ["stethoscope_Object_7"],
+	earpiece: ["stethoscope_Object_9", "stethoscope_Object_11"],
+} as const;
+type StethoscopePart = keyof typeof stethoscopeParts;
+
+/** Confirmations the guided mode adds to a correct palpation. */
+const tutorialSuccessCues: Record<string, string> = {
+	"radial-pulse-palpated": "Pulso radial palpável. Agora infle com a pera até ele desaparecer.",
+	"cubital-artery-palpated": "Pulso braquial palpável na fossa cubital.",
+};
+
+/** Topics of the unguided dialogue panel; preparation is split into its three questions. */
+const evaluationDialogueTopics: Array<{ id: DialogueTopic; title: string; short: string; description: string }> = [
+	{ id: "identify-patient", title: "👤 Identificação do Paciente", short: "Identificação", description: "Apresentar-se e confirmar nome completo e data de nascimento." },
+	{ id: "readiness-bladder", title: "🚻 Preparo: bexiga", short: "Preparo: bexiga", description: "Perguntar se a bexiga está vazia." },
+	{ id: "readiness-exercise", title: "🏃 Preparo: exercício", short: "Preparo: exercício", description: "Perguntar sobre exercício, caminhada ou fisioterapia recentes." },
+	{ id: "readiness-intake", title: "☕ Preparo: café, álcool, comida ou cigarro", short: "Preparo: café/fumo", description: "Perguntar sobre café, bebida alcoólica, alimentos ou tabaco recentes." },
+	{ id: "explain-and-rest", title: "⏳ Orientações e Repouso", short: "Orientações", description: "Explicar o exame, orientar silêncio e aguardar o repouso." },
+	{ id: "inform-patient", title: "📢 Comunicação de Resultados", short: "Informar valores", description: "Informar os valores de pressão aferidos ao paciente." },
+];
+
+/** Dialogue slate grid (texture pixels): two columns of three topic cells. */
+const dialogueGrid = { top: 118, rowHeight: 72, rowGap: 12, columns: [28, 520], columnWidth: 476, close: { x: 840, y: 26, width: 156, height: 52 } };
+/** Converts slate texture pixels (1024×512) to the slate's local metres (0.95 × 0.50). */
+const slateLocal = (px: number, py: number): [number, number] => [(px / 1024 - 0.5) * 0.95, (0.5 - py / 512) * 0.5];
+
+/** Fingertip touches: how close (m) and how long (ms) the index must stay on a site. */
+const touchRadius = { wrist: 0.06, fossa: 0.05, cotton: 0.06, bell: 0.05, earpiece: 0.05 } as const;
+const touchHoldMs = { wrist: 1000, fossa: 1000, cotton: 400, bell: 400, earpiece: 400 } as const;
+type TouchSite = keyof typeof touchRadius;
+/** A tracked hand within this distance (m) of the cubital fossa keeps the chestpiece on the artery. */
+const chestpieceContactRadius = 0.09;
+/** An interactable this close (m) to a fingertip or palm is highlighted. */
+const proximityRadius = 0.12;
+/** Pressure above the patient's systolic at which they complain about the cuff. */
+const complaintMargin = 40;
+
 export class InteractionManager {
 	/** Chestpiece resting on the cubital fossa during auscultation (the real stethoscope is worn). */
 	private _chestpiece: ChestpieceVisual;
@@ -75,14 +125,11 @@ export class InteractionManager {
 	private _xrDeflationPauseTarget: Mesh | null = null;
 	private _xrPressureBoardRoot: TransformNode | null = null;
 	private _xrPressureBoardTexture: DynamicTexture | null = null;
-	private _xrPressureConfirmTarget: Mesh | null = null;
-	private _xrPressureInflateTarget: Mesh | null = null;
-	private _xrPressurePauseTarget: Mesh | null = null;
+	/** Pickable button targets under the board's control row, reused for whichever controls it shows. */
+	private _xrPressureBoardTargets: Mesh[] = [];
+	private _xrPressureBoardControls: Array<{ label: string; logicalTarget: string }> = [];
 	private _xrPressureBoardActive = false;
 	private _xrPressureBoardInstruction = "";
-	private _xrPressureBoardCanInflate = false;
-	private _xrPressureBoardConfirmation: string | null = null;
-	private _xrPressureBoardDeflationControl: string | null = null;
 	private _xrPressureBoardLastPressure = Number.NaN;
 	private _sphygmomanometerPositioned = false;
 	private _instrumentControls: Mesh[] = [];
@@ -116,11 +163,34 @@ export class InteractionManager {
 	private _pointerObserver: Nullable<Observer<PointerInfo>> = null;
 	private _renderObserver: Nullable<Observer<Scene>> = null;
 	private _feedbackTimeout: ReturnType<typeof setTimeout> | null = null;
+	private _patientReactions: PatientReactions;
+	/** Fingertip and palm of each tracked hand, refreshed every XR frame. */
+	private _handPoints = new Map<string, { tip: Vector3 | null; palm: Vector3; seenAt: number }>();
+	private _touchHold: { site: TouchSite; handId: string; startedAt: number } | null = null;
+	/** Sites a hand must leave before it can hold them again, keyed "hand:site". */
+	private _touchRearm = new Set<string>();
+	private _touchRing: Mesh | null = null;
+	private _touchRingTexture: DynamicTexture | null = null;
+	private _touchRingDrawn = -1;
+	/** Radial pulse felt during the palpatory estimate, beating on the wrist. */
+	private _pulseIndicator: Mesh | null = null;
+	/** The learner has soaked cotton in 70% alcohol for the stethoscope (item 2). */
+	private _cottonReady = false;
+	private _proximityMeshes: Mesh[] = [];
+	private _flash: { meshes: Mesh[]; until: number } | null = null;
+	private _overlaid = new Set<Mesh>();
+	private _fossaPosition: Vector3 | null = null;
+	/** 1 while the chestpiece rests on the artery (always on desktop); 0 when a tracked hand moved away. */
+	private _chestpieceContact = 1;
+	private _complaintArmed = true;
+	private _feedbackState: { message: string; isSuccess: boolean; until: number } | null = null;
 
 	public constructor(scene: Scene, app: App) {
 		this._scene = scene;
 		this._app = app;
 		this._chestpiece = new ChestpieceVisual(scene);
+		this._patientReactions = new PatientReactions(scene);
+		this._initTouchFeedback();
 		this._initTargetArrow();
 		this._initXrSlate();
 		this._initXrPressureBoard();
@@ -139,7 +209,12 @@ export class InteractionManager {
 	}
 
 	public updatePressureDisplay(pressure: number): void {
-		this._audio.updateKorotkoff(this._app.getSimulationSnapshot(), pressure);
+		const snapshot = this._app.getSimulationSnapshot();
+		this._updateChestpieceContact(snapshot);
+		this._audio.updateKorotkoff(snapshot, pressure, this._chestpieceContact);
+		this._checkOverInflation(snapshot, pressure);
+		const pulseState = this._guidanceCard?.querySelector("#hud-pulse-state");
+		if (pulseState && snapshot) pulseState.textContent = pressure < snapshot.config.pressure.systolic ? "palpável" : "ausente";
 		const rounded = Math.round(pressure * 4) / 4;
 		if (!Number.isFinite(this._xrPressureBoardLastPressure) || Math.abs(rounded - this._xrPressureBoardLastPressure) >= 0.25) {
 			this._xrPressureBoardLastPressure = rounded;
@@ -167,6 +242,13 @@ export class InteractionManager {
 	private _applyAcceptedVisual(event: InteractionEvent): void {
 		const stethoscope = this._scene.getTransformNodeByName("stethoscope-root");
 		switch (event.type) {
+			case "chestpiece-disinfected":
+				this._flashMeshes(this._stethoscopePartMeshes("bell"));
+				break;
+			case "earpieces-disinfected":
+				this._flashMeshes(this._stethoscopePartMeshes("earpiece"));
+				this._cottonReady = false;
+				break;
 			case "cuff-removed":
 				this._scene.getMeshByName("fitted-cuff-sleeve")?.setEnabled(false);
 				this._cuffHoses?.setEnabled(false);
@@ -264,11 +346,360 @@ export class InteractionManager {
 	}
 
 	public handleInstrumentHandFrame(frame: InstrumentHandFrame): boolean {
+		if (frame.gesture.tracked) {
+			this._handPoints.set(frame.handId, { tip: frame.indexTip?.clone() ?? null, palm: frame.palm.clone(), seenAt: performance.now() });
+		} else this._handPoints.delete(frame.handId);
+		this._updateTouchHold(frame);
 		return this._handInstruments?.update(frame) ?? false;
 	}
 
 	public handleInstrumentHandLost(handId: string): void {
+		this._handPoints.delete(handId);
+		if (this._touchHold?.handId === handId) this._cancelTouchHold();
 		this._handInstruments?.handLost(handId);
+	}
+
+	/** Hands seen in the last few frames; empty on desktop and with controllers. */
+	private _freshHands(): Array<{ id: string; tip: Vector3 | null; palm: Vector3 }> {
+		const now = performance.now();
+		return [...this._handPoints].filter(([, hand]) => now - hand.seenAt < 250).map(([id, hand]) => ({ id, ...hand }));
+	}
+
+	private _initTouchFeedback(): void {
+		const ring = CreatePlane("touch-hold-ring", { size: 0.07 }, this._scene);
+		ring.billboardMode = Mesh.BILLBOARDMODE_ALL;
+		ring.isPickable = false;
+		ring.renderingGroupId = 1;
+		const texture = new DynamicTexture("touch-hold-ring-texture", { width: 128, height: 128 }, this._scene, false);
+		texture.hasAlpha = true;
+		const material = new StandardMaterial("touch-hold-ring-material", this._scene);
+		material.diffuseTexture = texture;
+		material.useAlphaFromDiffuseTexture = true;
+		material.emissiveColor = Color3.White();
+		material.disableLighting = true;
+		material.backFaceCulling = false;
+		ring.material = material;
+		ring.setEnabled(false);
+		this._touchRing = ring;
+		this._touchRingTexture = texture;
+
+		const pulse = CreateTorus("radial-pulse-indicator", { diameter: 0.045, thickness: 0.006, tessellation: 32 }, this._scene);
+		const pulseMaterial = new StandardMaterial("radial-pulse-indicator-material", this._scene);
+		pulseMaterial.diffuseColor = Color3.FromHexString("#ff5b55");
+		pulseMaterial.emissiveColor = Color3.FromHexString("#c62828");
+		pulseMaterial.disableLighting = true;
+		pulse.material = pulseMaterial;
+		pulse.isPickable = false;
+		pulse.renderingGroupId = 1;
+		pulse.setEnabled(false);
+		this._pulseIndicator = pulse;
+	}
+
+	private _drawTouchRing(progress: number): void {
+		const texture = this._touchRingTexture;
+		if (!texture || Math.abs(progress - this._touchRingDrawn) < 0.02) return;
+		this._touchRingDrawn = progress;
+		const ctx = texture.getContext() as unknown as CanvasRenderingContext2D;
+		ctx.clearRect(0, 0, 128, 128);
+		ctx.lineWidth = 12;
+		ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+		ctx.beginPath();
+		ctx.arc(64, 64, 48, 0, Math.PI * 2);
+		ctx.stroke();
+		ctx.strokeStyle = "#00E5FF";
+		ctx.lineCap = "round";
+		ctx.beginPath();
+		ctx.arc(64, 64, 48, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+		ctx.stroke();
+		texture.update();
+	}
+
+	private _cancelTouchHold(): void {
+		this._touchHold = null;
+		this._touchRing?.setEnabled(false);
+		this._touchRingDrawn = -1;
+	}
+
+	/**
+	 * Places on the patient and the stethoscope that a pointing fingertip can hold.
+	 * A site stays available until its own action is done, so touching it earlier
+	 * still counts (as an error, without guidance) but resting fingers later do not.
+	 */
+	private _touchSites(snapshot: SessionState): Array<{ site: TouchSite; position: Vector3; mesh: Mesh }> {
+		const sites: Array<{ site: TouchSite; position: Vector3; mesh: Mesh }> = [];
+		const done = (key: string) => snapshot.observations[key] !== undefined;
+		const arm = snapshot.config.arm;
+		const wrist = this._scene.getMeshByName(`patient-wrist-${arm}`) as Mesh | null;
+		const forearm = this._scene.getMeshByName(`patient-forearm-${arm}`) as Mesh | null;
+		if (wrist && !done("estimate-systolic:radial-pulse-palpated")) sites.push({ site: "wrist", position: wrist.getAbsolutePosition(), mesh: wrist });
+		if (forearm && !done("place-bell:chestpiece-placed")) sites.push({ site: "fossa", position: this._cubitalFossa(), mesh: forearm });
+		if (snapshot.steps["disinfect-stethoscope"]?.status !== "completed") {
+			const cotton = this._cottonMeshes()[0];
+			if (cotton) sites.push({ site: "cotton", position: this._cottonPosition(), mesh: cotton });
+			for (const part of ["bell", "earpiece"] as const) {
+				for (const mesh of this._stethoscopePartMeshes(part)) {
+					if (mesh.isEnabled()) sites.push({ site: part, position: mesh.getBoundingInfo().boundingBox.centerWorld.clone(), mesh });
+				}
+			}
+		}
+		return sites;
+	}
+
+	/** Holding a pointing fingertip on a site for a moment acts like clicking it. */
+	private _updateTouchHold(frame: InstrumentHandFrame): void {
+		const snapshot = this._app.getSimulationSnapshot();
+		const tip = frame.indexTip;
+		const ownHold = this._touchHold?.handId === frame.handId;
+		if (!snapshot || snapshot.completed || !frame.gesture.tracked || !tip || this._isSpokenStep()) {
+			if (ownHold) this._cancelTouchHold();
+			return;
+		}
+		const sites = this._touchSites(snapshot);
+		// Re-arm sites this hand has left.
+		for (const key of [...this._touchRearm]) {
+			const [handId, site] = key.split(":");
+			if (handId !== frame.handId) continue;
+			const near = sites.some(item => item.site === site && Vector3.Distance(tip, item.position) < touchRadius[item.site] * 1.6);
+			if (!near) this._touchRearm.delete(key);
+		}
+		const candidate = frame.indexExtended === false ? undefined : sites
+			.map(item => ({ ...item, distance: Vector3.Distance(tip, item.position) }))
+			.filter(item => item.distance <= touchRadius[item.site] && !this._touchRearm.has(`${frame.handId}:${item.site}`))
+			.sort((a, b) => a.distance - b.distance)[0];
+		if (!candidate) {
+			if (ownHold) this._cancelTouchHold();
+			return;
+		}
+		if (!this._touchHold || this._touchHold.site !== candidate.site || !ownHold) {
+			if (this._touchHold && !ownHold) return; // the other hand is already holding a site
+			this._touchHold = { site: candidate.site, handId: frame.handId, startedAt: frame.now };
+		}
+		const progress = Math.min(1, (frame.now - this._touchHold.startedAt) / touchHoldMs[candidate.site]);
+		if (this._touchRing) {
+			this._touchRing.position.copyFrom(candidate.position);
+			this._touchRing.setEnabled(true);
+		}
+		this._drawTouchRing(progress);
+		if (progress < 1) return;
+		this._touchRearm.add(`${frame.handId}:${candidate.site}`);
+		this._cancelTouchHold();
+		this._app.pulseHaptics(0.3, 30);
+		this.handleMeshInteraction(candidate.mesh);
+	}
+
+	private _cubitalFossa(): Vector3 {
+		// The fitted cuff does not move during a session.
+		this._fossaPosition ??= this._cubitalFossaPosition();
+		return this._fossaPosition;
+	}
+
+	/** With tracked hands, the beats are clear only while a hand keeps the chestpiece on the artery. */
+	private _updateChestpieceContact(snapshot: SessionState | null): void {
+		const hands = this._freshHands();
+		let contact = 1;
+		if (hands.length && snapshot?.observations["place-bell:chestpiece-placed"] !== undefined) {
+			const fossa = this._cubitalFossa();
+			contact = hands.some(hand => Vector3.Distance(hand.palm, fossa) < chestpieceContactRadius
+				|| (hand.tip !== null && Vector3.Distance(hand.tip, fossa) < chestpieceContactRadius)) ? 1 : 0;
+		}
+		if (contact === this._chestpieceContact) return;
+		this._chestpieceContact = contact;
+		if (this._xrPressureBoardActive) this._updateGuidance();
+	}
+
+	/** The patient complains once per inflation when the cuff squeezes far beyond their systolic. */
+	private _checkOverInflation(snapshot: SessionState | null, pressure: number): void {
+		if (!snapshot) return;
+		const { systolic } = snapshot.config.pressure;
+		if (pressure < systolic) this._complaintArmed = true;
+		if (!this._complaintArmed || pressure <= systolic + complaintMargin) return;
+		this._complaintArmed = false;
+		this._patientSays("Ai, está apertando bastante o meu braço!");
+	}
+
+	/** A short unscripted line from the patient: subtitle on the panel and, when available, speech. */
+	private _patientSays(text: string): void {
+		this._showFeedback(`Paciente: "${text}"`, false);
+		if (this._speaking || !("speechSynthesis" in window)) return;
+		try {
+			const utterance = new SpeechSynthesisUtterance(text);
+			utterance.lang = "pt-BR";
+			utterance.voice = window.speechSynthesis.getVoices().find(voice => voice.lang === "pt-BR") ?? null;
+			window.speechSynthesis.speak(utterance);
+		} catch {
+			// The subtitle already carries the line.
+		}
+	}
+
+	/** The radial pulse beats on the wrist while the cuff is below the systolic pressure. */
+	private _updatePulseIndicator(): void {
+		const indicator = this._pulseIndicator;
+		if (!indicator) return;
+		const snapshot = this._app.getSimulationSnapshot();
+		const action = this._app.getCurrentSimulationAction();
+		const wrist = snapshot && this._scene.getMeshByName(`patient-wrist-${snapshot.config.arm}`);
+		const feeling = Boolean(snapshot && wrist && snapshot.currentStepId === "estimate-systolic"
+			&& action && palpatoryPressureActions.includes(action.type) && action.type !== "estimation-air-released");
+		const palpable = feeling && snapshot!.instruments.cuffPressure < snapshot!.config.pressure.systolic;
+		indicator.setEnabled(palpable);
+		if (!palpable || !wrist) return;
+		indicator.position.copyFrom(wrist.getAbsolutePosition()).addInPlace(new Vector3(0, 0.035, 0));
+		const phase = (performance.now() % (60_000 / 72)) / (60_000 / 72);
+		indicator.scaling.setAll(1 + 0.45 * Math.exp(-phase * 7));
+	}
+
+	private _stethoscopePartMeshes(part: StethoscopePart): Mesh[] {
+		return stethoscopeParts[part].map(name => this._scene.getMeshByName(name)).filter((mesh): mesh is Mesh => mesh instanceof Mesh);
+	}
+
+	private _stethoscopePart(mesh: Mesh): StethoscopePart | null {
+		if ((stethoscopeParts.bell as readonly string[]).includes(mesh.name)) return "bell";
+		if ((stethoscopeParts.earpiece as readonly string[]).includes(mesh.name)) return "earpiece";
+		return null;
+	}
+
+	private _cottonMeshes(): Mesh[] {
+		return ["cotton-dish-root", "alcohol-bottle-root"].flatMap(name => this._scene.getTransformNodeByName(name)?.getChildMeshes() ?? [])
+			.filter((mesh): mesh is Mesh => mesh instanceof Mesh && mesh.isPickable);
+	}
+
+	private _cottonPosition(): Vector3 {
+		const cotton = this._scene.getTransformNodeByName("cotton-dish-root");
+		return cotton ? cotton.getAbsolutePosition().add(new Vector3(0, 0.03, 0)) : this._resolveTargetPosition("stethoscope");
+	}
+
+	/** Item 2 starts by soaking cotton in 70% alcohol; the stethoscope is wiped with it afterwards. */
+	private _takeCotton(): boolean {
+		if (!this._cottonReady) {
+			this._cottonReady = true;
+			this._audio.playChime(true);
+			this._showFeedback(this._isEvaluationMode()
+				? "Algodão com álcool 70% em mãos."
+				: "Algodão com álcool 70% em mãos. Passe-o na campânula/diafragma e depois nas olivas.", true);
+			this._updateGuidance();
+		} else this._showFeedback("O algodão já está com álcool 70%.", true);
+		return true;
+	}
+
+	private _disinfectStethoscope(mesh: Mesh, action: ActionDefinition): boolean {
+		const expected: StethoscopePart = action.type === "chestpiece-disinfected" ? "bell" : "earpiece";
+		const part = this._stethoscopePart(mesh);
+		const evaluation = this._isEvaluationMode();
+		if (!this._cottonReady || (part && part !== expected)) {
+			if (evaluation) {
+				// Wiping without cotton, or the wrong part first, is an assessed error.
+				this._app.dispatchSimulationEvent({ type: action.type, target: "stethoscope", value: this._cottonReady ? "wrong-part" : "none" });
+				this._showFeedback("Ação não aceita.", false);
+			} else {
+				this._showFeedback(!this._cottonReady
+					? "Pegue primeiro o algodão com álcool 70% na bandeja."
+					: expected === "bell" ? "Comece pela campânula/diafragma." : "Agora passe o algodão nas olivas.", false);
+			}
+			this._audio.playChime(false);
+			return false;
+		}
+		return this.executeActiveActionFromScene(mesh);
+	}
+
+	/** Interactables a hand can reach, highlighted when a fingertip or palm comes close. */
+	private _proximityGroups(): Mesh[][] {
+		const meshesOf = (name: string): Mesh[] => (this._scene.getTransformNodeByName(name)?.getChildMeshes() ?? [])
+			.filter((mesh): mesh is Mesh => mesh instanceof Mesh);
+		const single = (name: string): Mesh[] => {
+			const mesh = this._scene.getMeshByName(name);
+			return mesh instanceof Mesh ? [mesh] : [];
+		};
+		const controls = new Set(this._instrumentControls);
+		return [
+			meshesOf("sanitizer-root"), meshesOf("stethoscope-root"), meshesOf("alcohol-bottle-root"), meshesOf("cotton-dish-root"),
+			meshesOf("cuff-set"), single("Clipboard_blinn1_0"), single("fitted-cuff-sleeve"),
+			...this._instrumentControls.map(control => [control]),
+			meshesOf("sphygmo-root").filter(mesh => !controls.has(mesh)),
+		].map(group => group.filter(mesh => mesh.isEnabled() && mesh.isVisible && mesh.visibility > 0))
+			.filter(group => group.length > 0);
+	}
+
+	/** Highlights whichever interactable is nearest a tracked hand, whether or not it is the next step. */
+	private _updateProximityHighlight(): void {
+		const hands = this._freshHands();
+		if (!hands.length) {
+			this._proximityMeshes = [];
+			return;
+		}
+		const points = hands.flatMap(hand => hand.tip ? [hand.tip, hand.palm] : [hand.palm]);
+		let best: { group: Mesh[]; distance: number; size: number } | null = null;
+		for (const group of this._proximityGroups()) {
+			let distance = Infinity;
+			let size = 0;
+			for (const mesh of group) {
+				const box = mesh.getBoundingInfo().boundingBox;
+				size = Math.max(size, Vector3.Distance(box.minimumWorld, box.maximumWorld));
+				for (const point of points) {
+					distance = Math.min(distance, Vector3.Distance(point, Vector3.Clamp(point, box.minimumWorld, box.maximumWorld)));
+				}
+			}
+			if (distance > proximityRadius) continue;
+			// Prefer the closer object; among touching ones, the smaller (the bottle over the tray it sits on).
+			if (!best || distance < best.distance - 0.01 || (Math.abs(distance - best.distance) <= 0.01 && size < best.size)) {
+				best = { group, distance, size };
+			}
+		}
+		this._proximityMeshes = best?.group ?? [];
+	}
+
+	private _flashMeshes(meshes: Mesh[]): void {
+		if (meshes.length) this._flash = { meshes, until: performance.now() + 700 };
+	}
+
+	/** Applies the highlight overlays: a flash after an action, the soaked cotton, then hand proximity. */
+	private _refreshOverlays(): void {
+		const next = new Map<Mesh, Color3>();
+		for (const mesh of this._proximityMeshes) next.set(mesh, Color3.FromHexString("#00E5FF"));
+		if (this._cottonReady) for (const mesh of this._cottonMeshes()) next.set(mesh, Color3.FromHexString("#69F0AE"));
+		if (this._flash && performance.now() < this._flash.until) {
+			for (const mesh of this._flash.meshes) next.set(mesh, Color3.White());
+		} else this._flash = null;
+		for (const mesh of this._overlaid) {
+			if (!next.has(mesh) && !mesh.isDisposed()) mesh.renderOverlay = false;
+		}
+		for (const [mesh, color] of next) {
+			mesh.renderOverlay = true;
+			mesh.overlayColor = color;
+			mesh.overlayAlpha = 0.35;
+		}
+		this._overlaid = new Set(next.keys());
+	}
+
+	private _isPressurePhase(stepId: string | null, actionType: string | undefined): boolean {
+		return pressureInteractionSteps.includes(stepId ?? "")
+			|| (stepId === "estimate-systolic" && palpatoryPressureActions.includes(actionType ?? ""));
+	}
+
+	/** Unguided "note the reading": correct only when the gauge reading is what the step asks for. */
+	private _noteReading(): boolean {
+		const action = this._app.getCurrentSimulationAction();
+		const snapshot = this._app.getSimulationSnapshot();
+		if (!action || !snapshot) return false;
+		if (action.target === "gauge" || action.type === "pulse-disappeared") return this.executeActiveActionFromScene();
+		return this._dispatchMisplacedNote("gauge", snapshot);
+	}
+
+	/** Unguided "confirm what I hear": correct only when the step asks for an auscultation finding. */
+	private _noteAuscultation(): boolean {
+		const action = this._app.getCurrentSimulationAction();
+		const snapshot = this._app.getSimulationSnapshot();
+		if (!action || !snapshot) return false;
+		if (action.target === "stethoscope" && pressureInteractionSteps.includes(snapshot.currentStepId ?? "")) return this.executeActiveActionFromScene();
+		return this._dispatchMisplacedNote("stethoscope", snapshot);
+	}
+
+	private _dispatchMisplacedNote(target: string, snapshot: SessionState): boolean {
+		const action = this._app.getCurrentSimulationAction();
+		if (!action) return false;
+		this._app.dispatchSimulationEvent({ type: action.type, target, value: this._roundedReading(snapshot.instruments.cuffPressure) });
+		this._showFeedback("Esta não é a próxima etapa do procedimento.", false);
+		this._audio.playChime(false);
+		return false;
 	}
 
 	private _finishInstrumentFeedback(): void {
@@ -283,8 +714,7 @@ export class InteractionManager {
 		if (!action) return false;
 		let accepted = false;
 		if (target === "instrument-bulb") {
-			if (action.rule === "inflate" || action.rule === "inflate-stop") accepted = this._dispatchInflationIncrement();
-			else if (action.type === "pulse-disappeared") accepted = this.executeActiveActionFromScene();
+			if (action.rule === "inflate" || action.rule === "inflate-stop" || action.type === "pulse-disappeared") accepted = this._dispatchInflationIncrement();
 		} else {
 			if (["inflation-stopped", "deflation-started", "slow-deflation-performed", "estimation-air-released", "remaining-air-released"].includes(action.type)) {
 				accepted = this.executeActiveActionFromScene();
@@ -299,6 +729,8 @@ export class InteractionManager {
 			}
 		}
 		if (accepted) {
+			this._audio.playInstrumentClick(target === "instrument-bulb" ? "bulb" : "valve");
+			this._app.pulseHaptics(target === "instrument-bulb" ? 0.45 : 0.25, target === "instrument-bulb" ? 45 : 25);
 			const control = this._instrumentControls.find(mesh => mesh.metadata?.logicalTarget === target);
 			if (control) {
 				if (this._instrumentFeedback) {
@@ -354,6 +786,10 @@ export class InteractionManager {
 			this._updateVisualMotions();
 			this._updateSpokenDialogue();
 			this._chestpiece.update();
+			this._patientReactions.update(this._scene.activeCamera?.globalPosition ?? null);
+			this._updatePulseIndicator();
+			this._updateProximityHighlight();
+			this._refreshOverlays();
 			if (this._instrumentFeedback) {
 				const { mesh, rest, rotation, startedAt } = this._instrumentFeedback;
 				const progress = Math.min(1, (performance.now() - startedAt) / 180);
@@ -467,22 +903,20 @@ export class InteractionManager {
 		targetMaterial.emissiveColor = Color3.White();
 		targetMaterial.alpha = 0.001;
 		targetMaterial.disableDepthWrite = true;
-		const makeTarget = (name: string, logicalTarget: string): Mesh => {
-			const target = CreatePlane(name, { width: 0.24, height: 0.065 }, this._scene);
+		// Control row: texture y 414–480 of 512 on a 0.36 m tall surface.
+		const rowCenterY = 0.18 - (447 / 512) * 0.36;
+		for (let index = 0; index < 3; index++) {
+			const target = CreatePlane(`xr-pressure-board-control-${index}`, { width: 1, height: (66 / 512) * 0.36 }, this._scene);
 			target.parent = root;
-			target.position.set(0, -0.122, -0.022);
+			target.position.set(0, rowCenterY, -0.022);
 			target.material = targetMaterial;
 			target.isPickable = true;
-			target.metadata = { logicalTarget };
 			target.setEnabled(false);
-			return target;
-		};
+			this._xrPressureBoardTargets.push(target);
+		}
 
 		this._xrPressureBoardRoot = root;
 		this._xrPressureBoardTexture = texture;
-		this._xrPressureConfirmTarget = makeTarget("xr-pressure-board-confirm", "confirm-action");
-		this._xrPressureInflateTarget = makeTarget("xr-pressure-board-inflate", "inflate-action");
-		this._xrPressurePauseTarget = makeTarget("xr-pressure-board-pause", "deflation-pause-action");
 	}
 
 	private _positionXrPressureBoard(): void {
@@ -568,74 +1002,60 @@ export class InteractionManager {
 		ctx.font = "20px 'Segoe UI', Arial, sans-serif";
 		this._drawWrappedText(ctx, this._xrPressureBoardInstruction || "Acompanhe a pressão do manguito.", 36, 390, 696, 25);
 
-		const pairedControls = Boolean(
-			(this._xrPressureBoardCanInflate && this._xrPressureBoardConfirmation)
-			|| (this._xrPressureBoardDeflationControl && this._xrPressureBoardConfirmation)
-		);
-		const controls: Array<{ label: string; x: number; width: number }> = [];
-		if (this._xrPressureBoardCanInflate) controls.push({ label: "＋ Inflar +10", x: pairedControls ? 36 : 169, width: pairedControls ? 330 : 430 });
-		if (this._xrPressureBoardDeflationControl) {
-			controls.push({ label: this._xrPressureBoardDeflationControl, x: pairedControls ? 36 : 169, width: pairedControls ? 330 : 430 });
-		}
-		if (this._xrPressureBoardConfirmation) {
-			controls.push({ label: `✓ ${this._xrPressureBoardConfirmation}`, x: pairedControls ? 402 : 169, width: pairedControls ? 330 : 430 });
-		}
-		ctx.font = "bold 23px 'Segoe UI', Arial, sans-serif";
-		for (const control of controls) {
+		// Lay the controls out in equal widths across the row, each over its own target.
+		const controls = this._xrPressureBoardControls.slice(0, this._xrPressureBoardTargets.length);
+		const gap = 16;
+		const width = controls.length ? (696 - gap * (controls.length - 1)) / controls.length : 0;
+		ctx.font = `bold ${controls.length > 2 ? 20 : 23}px 'Segoe UI', Arial, sans-serif`;
+		controls.forEach((control, index) => {
+			const x = 36 + index * (width + gap);
 			ctx.fillStyle = "#08765A";
 			ctx.beginPath();
-			ctx.roundRect(control.x, 414, control.width, 66, 12);
+			ctx.roundRect(x, 414, width, 66, 12);
 			ctx.fill();
 			ctx.fillStyle = "#FFFFFF";
 			ctx.textAlign = "center";
-			ctx.fillText(control.label, control.x + control.width / 2, 455, control.width - 16);
-		}
+			ctx.fillText(control.label, x + width / 2, 455, width - 16);
+		});
 		ctx.textAlign = "left";
 		texture.update();
 
-		this._xrPressureInflateTarget?.setEnabled(this._xrPressureBoardCanInflate);
-		this._xrPressureConfirmTarget?.setEnabled(Boolean(this._xrPressureBoardConfirmation));
-		this._xrPressurePauseTarget?.setEnabled(Boolean(this._xrPressureBoardDeflationControl));
-		if (this._xrPressureInflateTarget) {
-			this._xrPressureInflateTarget.position.x = pairedControls ? -0.13 : 0;
-			this._xrPressureInflateTarget.scaling.x = pairedControls ? 1 : 1.25;
-		}
-		if (this._xrPressureConfirmTarget) {
-			this._xrPressureConfirmTarget.position.x = pairedControls ? 0.13 : 0;
-			this._xrPressureConfirmTarget.scaling.x = pairedControls ? 1 : 1.25;
-		}
-		if (this._xrPressurePauseTarget) {
-			this._xrPressurePauseTarget.position.x = pairedControls ? -0.13 : 0;
-			this._xrPressurePauseTarget.scaling.x = pairedControls ? 1 : 1.25;
-		}
+		this._xrPressureBoardTargets.forEach((target, index) => {
+			const control = controls[index];
+			target.setEnabled(Boolean(control));
+			if (!control) return;
+			const x = 36 + index * (width + gap);
+			target.metadata = { logicalTarget: control.logicalTarget };
+			target.position.x = ((x + width / 2) / 768 - 0.5) * 0.54;
+			target.scaling.x = (width / 768) * 0.54;
+		});
 	}
 
 	private _initXrDialogueTargets(slateRoot: TransformNode): void {
-		const topics = [
-			{ id: "identify-patient", y: 180 },
-			{ id: "check-readiness", y: 225 },
-			{ id: "explain-and-rest", y: 270 },
-			{ id: "inform-patient", y: 315 },
-		] as const;
 		const targetMaterial = new StandardMaterial("xr-dialogue-target-material", this._scene);
 		targetMaterial.diffuseColor = Color3.White();
 		targetMaterial.emissiveColor = Color3.White();
 		targetMaterial.alpha = 0.001;
 		targetMaterial.disableDepthWrite = true;
 
-		for (const topic of topics) {
-			const target = CreatePlane(`xr-dialogue-topic-${topic.id}`, { width: 0.79, height: 0.034 }, this._scene);
+		const { top, rowHeight, rowGap, columns, columnWidth, close } = dialogueGrid;
+		evaluationDialogueTopics.forEach((topic, index) => {
+			const x = columns[index % 2];
+			const y = top + Math.floor(index / 2) * (rowHeight + rowGap);
+			const [localX, localY] = slateLocal(x + columnWidth / 2, y + rowHeight / 2);
+			const target = CreatePlane(`xr-dialogue-topic-${topic.id}`, { width: columnWidth / 1024 * 0.95, height: rowHeight / 512 * 0.5 }, this._scene);
 			target.parent = slateRoot;
-			target.position.set(0, 0.21 - (topic.y / 512) * 0.42, -0.003);
+			target.position.set(localX, localY, -0.003);
 			target.material = targetMaterial;
 			target.isPickable = true;
 			target.metadata = { logicalTarget: "dialogue-topic", topicId: topic.id };
 			this._xrDialogueTargets.push(target);
-		}
+		});
 
-		const closeTarget = CreatePlane("xr-dialogue-close-target", { width: 0.12, height: 0.06 }, this._scene);
+		const closeTarget = CreatePlane("xr-dialogue-close-target", { width: close.width / 1024 * 0.95, height: close.height / 512 * 0.5 }, this._scene);
 		closeTarget.parent = slateRoot;
-		closeTarget.position.set(0.32, 0.152, -0.003);
+		const [closeX, closeY] = slateLocal(close.x + close.width / 2, close.y + close.height / 2);
+		closeTarget.position.set(closeX, closeY, -0.003);
 		closeTarget.material = targetMaterial;
 		closeTarget.isPickable = true;
 		closeTarget.metadata = { logicalTarget: "dialogue-close" };
@@ -720,7 +1140,7 @@ export class InteractionManager {
 		if (logicalTarget === "instrument-bulb" || logicalTarget === "instrument-valve") return this._useInstrumentControl(logicalTarget);
 		if (logicalTarget === "dialogue-topic") {
 			if (!this._dialogueOpen) return false;
-			const topicId = mesh.metadata?.topicId as "identify-patient" | "check-readiness" | "explain-and-rest" | "inform-patient" | undefined;
+			const topicId = mesh.metadata?.topicId as DialogueTopic | undefined;
 			if (!topicId) return false;
 			this.triggerDialogueTopic(topicId);
 			return true;
@@ -740,6 +1160,8 @@ export class InteractionManager {
 			return this.executeActiveActionFromScene();
 		}
 		if (logicalTarget === "inflate-action") return this._dispatchInflationIncrement();
+		if (logicalTarget === "note-reading") return this._noteReading();
+		if (logicalTarget === "note-auscultation") return this._noteAuscultation();
 		if (logicalTarget === "deflation-pause-action") {
 			this._app.togglePressureDeflation();
 			return true;
@@ -750,6 +1172,10 @@ export class InteractionManager {
 		if (!snapshot || !currentAction) return false;
 		if (currentAction.rule === "inflate" || currentAction.rule === "inflate-stop") {
 			this._showFeedback("Aperte a pera para inflar; use a válvula para iniciar a deflação. Os botões do painel também estão disponíveis.", false);
+			return false;
+		}
+		if (currentAction.type === "pulse-disappeared" && logicalTarget === "cuff") {
+			this._showFeedback("Aperte a pera para inflar o manguito enquanto palpa o pulso radial.", false);
 			return false;
 		}
 
@@ -767,6 +1193,10 @@ export class InteractionManager {
 			this.openDialogueModal();
 			return true;
 		}
+
+		const disinfecting = currentAction.type === "chestpiece-disinfected" || currentAction.type === "earpieces-disinfected";
+		if (disinfecting && logicalTarget === "disinfection-supplies") return this._takeCotton();
+		if (disinfecting && logicalTarget === "stethoscope") return this._disinfectStethoscope(mesh, currentAction);
 
 		// Check if the interaction target matches the active physical action requirement
 		if (logicalTarget !== currentAction.target) {
@@ -947,13 +1377,14 @@ export class InteractionManager {
 				event = { type: action.type, target: "patient-wrist", value: true };
 				break;
 			case "pulse-disappeared":
-				event = { type: action.type, target: "cuff", value: config.pressure.systolic };
+				// The learner reports the pulse gone at the pressure they pumped to.
+				event = { type: action.type, target: "cuff", value: snapshot.instruments.cuffPressure };
 				break;
 			case "slow-deflation-performed":
 				event = { type: action.type, target: "cuff", value: true };
 				break;
 			case "pulse-reappearance-recorded":
-				event = { type: action.type, target: "gauge", value: config.pressure.systolic };
+				event = { type: action.type, target: "gauge", value: this._roundedReading(snapshot.instruments.cuffPressure) };
 				break;
 			case "estimation-air-released":
 			case "remaining-air-released":
@@ -1043,8 +1474,13 @@ export class InteractionManager {
 	private _dispatchInflationIncrement(): boolean {
 		const snapshot = this._app.getSimulationSnapshot();
 		const action = this._app.getCurrentSimulationAction();
-		if (!snapshot || !action || (action.rule !== "inflate" && action.rule !== "inflate-stop")) return false;
+		if (!snapshot || !action) return false;
 		const nextPressure = snapshot.instruments.cuffPressure + clinicalParameters.inflation.increment;
+		if (action.type === "pulse-disappeared") {
+			if (nextPressure > maxGaugePressure) return false;
+			return this.dispatchAction({ type: "estimation-inflation-increment", target: "cuff", value: nextPressure });
+		}
+		if (action.rule !== "inflate" && action.rule !== "inflate-stop") return false;
 		return this.dispatchAction({ type: "rapid-inflation-increment", target: "cuff", value: nextPressure });
 	}
 
@@ -1060,8 +1496,19 @@ export class InteractionManager {
 		if (!action || action.type === "earpieces-placed"
 			|| action.rule === "inflate" || action.rule === "inflate-stop" || action.rule === "deflation") return false;
 
+		if ((action.type === "chestpiece-disinfected" || action.type === "earpieces-disinfected") && !this._cottonReady
+			&& Vector3.Distance(position, this._cottonPosition()) < 0.15) {
+			return this._takeCotton();
+		}
 		const targetPosition = this._resolveTargetPosition(action.target, action.type);
 		if (Vector3.Distance(position, targetPosition) > 0.45) return false;
+
+		if (action.type === "chestpiece-disinfected" || action.type === "earpieces-disinfected") {
+			const part = (["bell", "earpiece"] as const).flatMap(name => this._stethoscopePartMeshes(name))
+				.map(mesh => ({ mesh, distance: Vector3.Distance(position, mesh.getBoundingInfo().boundingBox.centerWorld) }))
+				.sort((a, b) => a.distance - b.distance)[0];
+			return part && part.distance < 0.15 ? this.handleMeshInteraction(part.mesh) : false;
+		}
 
 		const targetMesh = this._scene.meshes.find((mesh): mesh is Mesh =>
 			mesh instanceof Mesh
@@ -1098,7 +1545,8 @@ export class InteractionManager {
 
 		if (result.accepted) {
 			this._applyAcceptedVisual(event);
-			this._showFeedback(result.feedback || "Ação realizada corretamente.", true);
+			const cue = this._isEvaluationMode() ? undefined : tutorialSuccessCues[event.type];
+			this._showFeedback(cue ?? (result.feedback || "Ação realizada corretamente."), true);
 			this._audio.playChime(true);
 			this._updateGuidance();
 			return true;
@@ -1123,10 +1571,11 @@ export class InteractionManager {
 		this._updateGuidance();
 	}
 
-	public triggerDialogueTopic(topicId: "identify-patient" | "check-readiness" | "explain-and-rest" | "inform-patient"): void {
+	public triggerDialogueTopic(topicId: DialogueTopic): void {
 		if (!this._isEvaluationMode()) return;
 		if (topicId === "explain-and-rest") {
-			this._app.advanceSimulatedTime(300000);
+			// Five minutes, or long enough to cover a recent coffee or exercise the patient reported.
+			this._app.advanceSimulatedTime(this._app.getRequiredRestMs());
 		}
 
 		const result = this._app.dispatchLateralDialogue(topicId);
@@ -1540,10 +1989,18 @@ export class InteractionManager {
 		this._updateGuidance();
 	}
 
+	/** Redraws the panel and keeps a recent feedback message, which the redraw would otherwise drop. */
 	private _updateGuidance(): void {
+		this._renderGuidance();
+		this._applyFeedback();
+	}
+
+	private _renderGuidance(): void {
 		const snapshot = this._app.getSimulationSnapshot();
 		if (!snapshot || !this._guidanceCard) return;
 		this._guidanceCard.classList.remove("spoken-dialogue-hud");
+		const dialoguePanel = this._dialogueOpen && !snapshot.completed;
+		this._xrDialogueTargets.forEach(target => target.setEnabled(dialoguePanel && target !== this._xrDialogueSkipTarget));
 
 		if (snapshot.completed) {
 			this._renderCompletionHUD(snapshot);
@@ -1573,10 +2030,18 @@ export class InteractionManager {
 		if (action.target === "gauge") this._moveSphygmomanometerNearPatient();
 		const confirmationLabel = this._getConfirmationLabel(action.type);
 		const isInflationStep = action.rule === "inflate" || action.rule === "inflate-stop";
+		const isPumpingStep = isInflationStep || action.type === "pulse-disappeared";
+		const disinfecting = action.type === "chestpiece-disinfected" || action.type === "earpieces-disinfected";
+		const pressurePhase = this._isPressurePhase(step.id, action.type);
+		const auscultating = pressureInteractionSteps.includes(step.id);
 		const target = { ...(targetInfo[action.target] ?? { label: action.target, icon: "🎯", station: "overview" as const }) };
-		if (isInflationStep) {
+		if (isPumpingStep) {
 			target.label = "Controles de pressão";
 			target.icon = "🎛️";
+		}
+		if (disinfecting && !this._cottonReady) {
+			target.label = "Algodão e álcool 70%";
+			target.icon = "🧴";
 		}
 		if (action.target === "patient-arm" || action.target === "patient-wrist" || action.target === "cuff") {
 			target.station = snapshot.config.arm;
@@ -1589,10 +2054,15 @@ export class InteractionManager {
 			target.icon = "👂";
 			target.station = snapshot.config.arm;
 		}
-		const targetPos = this._resolveTargetPosition(
-			confirmationLabel && target.label === "Ausculta" ? "patient-arm" : action.target,
-			action.type
-		);
+		const disinfectionPart = this._stethoscopePartMeshes(action.type === "chestpiece-disinfected" ? "bell" : "earpiece")[0];
+		const targetPos = disinfecting && !this._cottonReady
+			? this._cottonPosition()
+			: disinfecting && disinfectionPart
+				? disinfectionPart.getBoundingInfo().boundingBox.centerWorld.add(new Vector3(0, 0.12, 0))
+				: this._resolveTargetPosition(
+					confirmationLabel && target.label === "Ausculta" ? "patient-arm" : action.target,
+					action.type
+				);
 		const targetChanged = Vector3.DistanceSquared(this._targetLerpPosition, targetPos) > 0.0025;
 		this._targetLerpPosition.copyFrom(targetPos);
 		// Don't leave the cue pointing between stations while it eases across the
@@ -1601,7 +2071,7 @@ export class InteractionManager {
 		const guided = !this._isEvaluationMode();
 		const compactCheckpoint = ["hygiene-station", "tray", "record"].includes(action.target);
 		this._arrowRoot?.scaling.setAll(compactCheckpoint ? 0.25 : 1);
-		this._arrowRoot?.setEnabled(guided && !isInflationStep);
+		this._arrowRoot?.setEnabled(guided && !isPumpingStep);
 
 		const progressPercent = this._getProgressPercent(snapshot);
 		// Multi-action steps show which action is current so learners can tell
@@ -1620,9 +2090,11 @@ export class InteractionManager {
 		const pressureNow = snapshot.instruments.cuffPressure;
 		const estimate = Number(snapshot.observations["estimate-systolic:pulse-reappearance-recorded"] ?? 0);
 		const minimumStopPressure = estimate + clinicalParameters.inflation.minAboveEstimate;
-		const canInflate = isInflationStep && pressureNow + clinicalParameters.inflation.increment
-			<= estimate + clinicalParameters.inflation.maxAboveEstimate;
-		const inflationGuidanceHtml = isInflationStep ? `
+		const canInflate = (isInflationStep && pressureNow + clinicalParameters.inflation.increment
+			<= estimate + clinicalParameters.inflation.maxAboveEstimate)
+			|| (action.type === "pulse-disappeared" && pressureNow + clinicalParameters.inflation.increment <= maxGaugePressure);
+		// The target range is guidance; without it the learner works from their own estimate.
+		const inflationGuidanceHtml = isInflationStep && guided ? `
 			<p class="step-detail step-pressure-guidance">
 				Estimativa registrada: ${estimate} mmHg. Faixa-alvo: ${minimumStopPressure}–${estimate + clinicalParameters.inflation.maxAboveEstimate} mmHg.
 				${action.rule === "inflate-stop"
@@ -1630,7 +2102,33 @@ export class InteractionManager {
 					: "Infle em incrementos de 10 mmHg e inicie a deflação ao atingir a faixa."
 			}</p>
 		` : "";
-		const inflationHtml = canInflate ? `
+		const estimateHints: Record<string, string> = {
+			"pulse-disappeared": "Infle com a pera enquanto palpa o pulso radial; confirme quando ele desaparecer.",
+			"slow-deflation-performed": "Abra a válvula para desinflar lentamente, mantendo a palpação.",
+			"pulse-reappearance-recorded": "Quando o pulso voltar, pause a deflação e registre a pressão exibida.",
+		};
+		const estimateGuidanceHtml = guided && step.id === "estimate-systolic" && estimateHints[action.type] ? `
+			<p class="step-detail step-pressure-guidance">Pulso radial: <strong id="hud-pulse-state">${pressureNow < snapshot.config.pressure.systolic ? "palpável" : "ausente"}</strong>. ${estimateHints[action.type]}</p>
+		` : "";
+		const disinfectionHtml = guided && disinfecting ? `
+			<p class="step-detail">${!this._cottonReady
+				? "Pegue primeiro o algodão com álcool 70% na bandeja."
+				: action.type === "chestpiece-disinfected" ? "Passe o algodão na campânula/diafragma." : "Agora passe o algodão nas olivas."}</p>
+		` : "";
+		const contactLost = pressurePhase && auscultating && this._chestpieceContact === 0;
+		const contactHtml = contactLost ? `<p class="step-detail step-pressure-guidance">Apoie a mão livre sobre a campânula, na fossa cubital, para ouvir as batidas.</p>` : "";
+		// Without guidance, the controls stay the same through the measurement and reveal nothing about the step.
+		const neutralHtml = !guided && pressurePhase ? `
+			<div class="step-actions-row">
+				<button id="hud-neutral-bulb" class="step-action-button secondary" type="button">＋ Apertar a pera</button>
+				<button id="hud-neutral-valve" class="step-action-button secondary" type="button">🔧 Girar a válvula</button>
+			</div>
+			<div class="step-actions-row">
+				<button id="hud-note-reading" class="step-action-button" type="button">📝 Anotar leitura</button>
+				${auscultating ? '<button id="hud-note-auscultation" class="step-action-button" type="button">👂 Confirmar ausculta</button>' : ""}
+			</div>
+		` : "";
+		const inflationHtml = canInflate && guided ? `
 			<div class="step-actions-row">
 				<button id="hud-inflate-button" class="step-action-button" type="button">＋ Inflar +10 mmHg</button>
 			</div>
@@ -1644,31 +2142,31 @@ export class InteractionManager {
 				<button id="hud-deflation-control" class="step-action-button secondary" type="button">${deflationControlLabel}</button>
 			</div>
 		` : "";
-		const pressureHtml = pressureInteractionSteps.includes(step.id) ? `
+		const pressureHtml = pressurePhase ? `
 			<p class="step-detail">Pressão no manguito: <strong id="hud-cuff-pressure-value">${Math.round(pressureNow)} mmHg</strong></p>
 		` : "";
-		const pressureBoardActive = pressureInteractionSteps.includes(step.id);
+		const pressureBoardActive = pressurePhase;
 		this._xrPressureBoardActive = pressureBoardActive;
 		this._xrPressureBoardRoot?.setEnabled(pressureBoardActive);
-		this._xrPressureBoardInstruction = pressureBoardActive
-			? (isInflationStep ? "Segure a pera; afrouxe e aperte para inflar." : "Toque a válvula com o indicador da mão livre.")
-			: "Acompanhe a leitura do manguito durante a medição.";
-		if (pressureBoardActive) {
-			this._positionXrPressureBoard();
-			this._xrPressureBoardCanInflate = canInflate;
-			this._xrPressureBoardConfirmation = confirmationLabel;
-			this._xrPressureBoardDeflationControl = deflationControlLabel;
-			this._renderXrPressureBoard(pressureNow);
-		} else {
-			this._positionXrPressureBoard();
-			this._xrPressureBoardCanInflate = false;
-			this._xrPressureBoardConfirmation = null;
-			this._xrPressureBoardDeflationControl = null;
-			this._xrPressureConfirmTarget?.setEnabled(false);
-			this._xrPressureInflateTarget?.setEnabled(false);
-			this._xrPressurePauseTarget?.setEnabled(false);
-			this._renderXrPressureBoard(pressureNow);
+		this._xrPressureBoardInstruction = !pressureBoardActive
+			? "Acompanhe a leitura do manguito durante a medição."
+			: contactLost ? "Apoie a mão livre sobre a campânula para ouvir as batidas."
+			: !guided ? "Use a pera e a válvula; anote a leitura no momento certo."
+			: action.type === "pulse-disappeared" ? "Infle com a pera até o pulso radial desaparecer."
+			: isPumpingStep ? "Segure a pera; afrouxe e aperte para inflar." : "Toque a válvula com o indicador da mão livre.";
+		const boardControls: Array<{ label: string; logicalTarget: string }> = [];
+		if (pressureBoardActive && guided) {
+			if (canInflate) boardControls.push({ label: "＋ Inflar +10", logicalTarget: "inflate-action" });
+			if (deflationControlLabel) boardControls.push({ label: deflationControlLabel, logicalTarget: "deflation-pause-action" });
+			if (confirmationLabel) boardControls.push({ label: `✓ ${confirmationLabel}`, logicalTarget: "confirm-action" });
+		} else if (pressureBoardActive) {
+			if (deflationControlLabel) boardControls.push({ label: deflationControlLabel, logicalTarget: "deflation-pause-action" });
+			boardControls.push({ label: "📝 Anotar leitura", logicalTarget: "note-reading" });
+			if (auscultating) boardControls.push({ label: "👂 Confirmar ausculta", logicalTarget: "note-auscultation" });
 		}
+		this._xrPressureBoardControls = boardControls;
+		this._positionXrPressureBoard();
+		this._renderXrPressureBoard(pressureNow);
 
 		let timerHtml = "";
 		if (action.rule === "estimation-wait") {
@@ -1697,11 +2195,15 @@ export class InteractionManager {
 			${pressureHtml}
 			${this._sphygmomanometerPositioned && (pressureInteractionSteps.includes(step.id) || step.id === "estimate-systolic") ? `<p class="step-detail">Em XR, feche a mão perto da pera para pegá-la; afrouxe e aperte os dedos para bombear (+10 mmHg). Abra a mão por um instante para devolvê-la à mesa. Toque a válvula metálica com o indicador da mão livre para iniciar, pausar ou retomar a deflação. No computador, clique na pera ou na válvula.</p>` : ""}
 			${firstSoundHint}
+			${disinfectionHtml}
+			${estimateGuidanceHtml}
+			${contactHtml}
 			${inflationHtml}
 			${deflationControlHtml}
 			${inflationGuidanceHtml}
 			${timerHtml}
 			${confirmationHtml}
+			${neutralHtml}
 
 			<div class="step-actions-row">
 				<button id="hud-open-dialogue-btn" class="button secondary" type="button" style="width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px;">
@@ -1740,6 +2242,10 @@ export class InteractionManager {
 		inflateBtn?.addEventListener("click", () => this._dispatchInflationIncrement());
 		const deflationControlBtn = this._guidanceCard.querySelector("#hud-deflation-control") as HTMLButtonElement | null;
 		deflationControlBtn?.addEventListener("click", () => this._app.togglePressureDeflation());
+		this._guidanceCard.querySelector("#hud-neutral-bulb")?.addEventListener("click", () => this._useInstrumentControl("instrument-bulb"));
+		this._guidanceCard.querySelector("#hud-neutral-valve")?.addEventListener("click", () => this._useInstrumentControl("instrument-valve"));
+		this._guidanceCard.querySelector("#hud-note-reading")?.addEventListener("click", () => this._noteReading());
+		this._guidanceCard.querySelector("#hud-note-auscultation")?.addEventListener("click", () => this._noteAuscultation());
 
 		const gotoBtn = this._guidanceCard.querySelector("#hud-goto-station-button") as HTMLButtonElement | null;
 		gotoBtn?.addEventListener("click", () => {
@@ -1756,7 +2262,9 @@ export class InteractionManager {
 	}
 
 	private _getConfirmationLabel(actionType?: string): string | null {
+		if (this._isEvaluationMode()) return null;
 		switch (actionType) {
+			case "pulse-disappeared": return "Pulso desapareceu";
 			case "inflation-stopped": return "Iniciar deflação";
 			case "deflation-started": return "Iniciar deflação";
 			case "estimation-air-released": return "Liberar todo o ar";
@@ -1784,11 +2292,15 @@ export class InteractionManager {
 		this._xrConfirmationTarget?.setEnabled(false);
 		const progressPercent = this._getProgressPercent(snapshot);
 
-		const isStepDone = (id: string) => snapshot.steps[id]?.status === "completed";
-		const done5 = isStepDone("identify-patient");
-		const done6 = isStepDone("check-readiness");
-		const done7 = isStepDone("explain-and-rest");
-		const done23 = isStepDone("inform-patient");
+		const done = this._dialogueTopicsDone(snapshot);
+		const topicsHtml = evaluationDialogueTopics.map(topic => `
+				<button class="dialogue-topic-button ${done[topic.id] ? 'completed' : ''}" data-topic="${topic.id}">
+					<div class="topic-header">
+						<span class="topic-title">${topic.title}</span>
+						<span class="topic-status-badge ${done[topic.id] ? 'badge-done' : 'badge-pending'}">${done[topic.id] ? '✓ Realizado' : 'Pendente'}</span>
+					</div>
+					<p class="topic-description">${topic.description}</p>
+				</button>`).join("");
 
 		this._guidanceCard.innerHTML = `
 			<div class="guidance-header">
@@ -1801,38 +2313,7 @@ export class InteractionManager {
 			</div>
 			<p class="step-detail">Identifique o momento clínico apropriado para cada pergunta. Estas ações não bloqueiam o procedimento e seu timing será avaliado no debriefing.</p>
 
-			<div class="dialogue-topics-list">
-				<button class="dialogue-topic-button ${done5 ? 'completed' : ''}" data-topic="identify-patient">
-					<div class="topic-header">
-						<span class="topic-title">👤 Identificação do Paciente</span>
-						<span class="topic-status-badge ${done5 ? 'badge-done' : 'badge-pending'}">${done5 ? '✓ Realizado' : 'Pendente'}</span>
-					</div>
-					<p class="topic-description">Apresentar-se e confirmar nome completo e data de nascimento no leito.</p>
-				</button>
-
-				<button class="dialogue-topic-button ${done6 ? 'completed' : ''}" data-topic="check-readiness">
-					<div class="topic-header">
-						<span class="topic-title">📋 Condições de Preparo</span>
-						<span class="topic-status-badge ${done6 ? 'badge-done' : 'badge-pending'}">${done6 ? '✓ Realizado' : 'Pendente'}</span>
-					</div>
-					<p class="topic-description">Verificar bexiga vazia, repouso de 90 min de exercícios e 30 min sem café/fumo.</p>
-				</button>
-
-				<button class="dialogue-topic-button ${done7 ? 'completed' : ''}" data-topic="explain-and-rest">
-					<div class="topic-header">
-						<span class="topic-title">⏳ Orientações e Repouso</span>
-						<span class="topic-status-badge ${done7 ? 'badge-done' : 'badge-pending'}">${done7 ? '✓ Realizado' : 'Pendente'}</span>
-					</div>
-					<p class="topic-description">Explicar o exame, instruir silêncio e realizar repouso calmo de 5 minutos.</p>
-				</button>
-
-				<button class="dialogue-topic-button ${done23 ? 'completed' : ''}" data-topic="inform-patient">
-					<div class="topic-header">
-						<span class="topic-title">📢 Comunicação de Resultados</span>
-						<span class="topic-status-badge ${done23 ? 'badge-done' : 'badge-pending'}">${done23 ? '✓ Realizado' : 'Pendente'}</span>
-					</div>
-					<p class="topic-description">Informar os valores de pressão arterial aferidos e condutas ao paciente.</p>
-				</button>
+			<div class="dialogue-topics-list">${topicsHtml}
 			</div>
 			<div class="step-progress-container">
 				<div class="step-progress-track">
@@ -1864,7 +2345,7 @@ export class InteractionManager {
 		const topicBtns = this._guidanceCard.querySelectorAll<HTMLButtonElement>(".dialogue-topic-button");
 		topicBtns.forEach(btn => {
 			btn.addEventListener("click", () => {
-				const topic = btn.getAttribute("data-topic") as "identify-patient" | "check-readiness" | "explain-and-rest" | "inform-patient" | null;
+				const topic = btn.getAttribute("data-topic") as DialogueTopic | null;
 				if (topic) {
 					this.triggerDialogueTopic(topic);
 				}
@@ -1872,7 +2353,21 @@ export class InteractionManager {
 		});
 
 		// Render XR slate dialogue mode
-		this._renderXrSlateDialogue(done5, done6, done7, done23, progressPercent);
+		this._renderXrSlateDialogue(done, progressPercent);
+	}
+
+	private _dialogueTopicsDone(snapshot: SessionState): Record<DialogueTopic, boolean> {
+		const stepDone = (id: string) => snapshot.steps[id]?.status === "completed";
+		const asked = (key: string) => snapshot.observations[key] !== undefined;
+		return {
+			"identify-patient": stepDone("identify-patient"),
+			"check-readiness": stepDone("check-readiness"),
+			"readiness-bladder": asked(readinessObservationKeys["readiness-bladder"]),
+			"readiness-exercise": asked(readinessObservationKeys["readiness-exercise"]),
+			"readiness-intake": asked(readinessObservationKeys["readiness-intake"]),
+			"explain-and-rest": stepDone("explain-and-rest"),
+			"inform-patient": stepDone("inform-patient"),
+		};
 	}
 
 	private _renderCompletionHUD(snapshot: SessionState): void {
@@ -2003,7 +2498,7 @@ export class InteractionManager {
 		}
 	}
 
-	private _renderXrSlateDialogue(d5: boolean, d6: boolean, d7: boolean, d23: boolean, progressPercent: number): void {
+	private _renderXrSlateDialogue(done: Record<DialogueTopic, boolean>, progressPercent: number): void {
 		if (!this._xrSlateTexture) return;
 		const ctx = this._xrSlateTexture.getContext() as unknown as CanvasRenderingContext2D;
 		const w = 1024;
@@ -2020,40 +2515,52 @@ export class InteractionManager {
 		ctx.stroke();
 
 		ctx.fillStyle = "#00E5FF";
-		ctx.font = "bold 34px 'Segoe UI', Arial, sans-serif";
-		ctx.fillText("💬 DIÁLOGO E ANAMNESE COM O PACIENTE", 40, 75);
-
-		ctx.fillStyle = "#FFFFFF";
-		ctx.font = "bold 26px 'Segoe UI', Arial, sans-serif";
-		ctx.fillText("Toque ou aponte e selecione um tópico:", 40, 130);
-
-		ctx.font = "24px 'Segoe UI', Arial, sans-serif";
-		ctx.fillStyle = "rgba(0, 229, 255, 0.12)";
-		for (const y of [154, 199, 244, 289]) {
-			ctx.beginPath();
-			ctx.roundRect(28, y, 968, 38, 8);
-			ctx.fill();
-		}
-		ctx.fillStyle = d5 ? "#81C784" : "#E0E0E0";
-		ctx.fillText(`Identificação: ${d5 ? '✓ Concluído' : 'Pendente'}`, 40, 180);
-
-		ctx.fillStyle = d6 ? "#81C784" : "#E0E0E0";
-		ctx.fillText(`Condições de Preparo: ${d6 ? '✓ Concluído' : 'Pendente'}`, 40, 225);
-
-		ctx.fillStyle = d7 ? "#81C784" : "#E0E0E0";
-		ctx.fillText(`Orientações e Repouso 5 min: ${d7 ? '✓ Concluído' : 'Pendente'}`, 40, 270);
-
-		ctx.fillStyle = d23 ? "#81C784" : "#E0E0E0";
-		ctx.fillText(`Informar Valores: ${d23 ? '✓ Concluído' : 'Pendente'}`, 40, 315);
-
-		ctx.fillStyle = "#80DEEA";
+		ctx.font = "bold 30px 'Segoe UI', Arial, sans-serif";
+		ctx.fillText("💬 CONVERSA COM O PACIENTE", 40, 64);
+		ctx.fillStyle = "#B2EBF2";
 		ctx.font = "20px 'Segoe UI', Arial, sans-serif";
-		ctx.fillText("Fechar diálogo", 820, 70);
+		ctx.fillText("Toque ou aponte para um tópico. O momento escolhido é avaliado.", 40, 100);
+
+		// Close button, drawn where its target is.
+		const { top, rowHeight, rowGap, columns, columnWidth, close } = dialogueGrid;
+		ctx.fillStyle = "rgba(0, 229, 255, 0.18)";
+		ctx.strokeStyle = "#80DEEA";
+		ctx.lineWidth = 3;
+		ctx.beginPath();
+		ctx.roundRect(close.x, close.y, close.width, close.height, 12);
+		ctx.fill();
+		ctx.stroke();
+		ctx.fillStyle = "#FFFFFF";
+		ctx.font = "bold 22px 'Segoe UI', Arial, sans-serif";
+		ctx.textAlign = "center";
+		ctx.fillText("✕ Fechar", close.x + close.width / 2, close.y + 34);
+
+		evaluationDialogueTopics.forEach((topic, index) => {
+			const x = columns[index % 2];
+			const y = top + Math.floor(index / 2) * (rowHeight + rowGap);
+			const isDone = done[topic.id];
+			ctx.fillStyle = isDone ? "rgba(129, 199, 132, 0.22)" : "rgba(0, 229, 255, 0.14)";
+			ctx.strokeStyle = isDone ? "#81C784" : "rgba(0, 229, 255, 0.6)";
+			ctx.lineWidth = 2;
+			ctx.beginPath();
+			ctx.roundRect(x, y, columnWidth, rowHeight, 12);
+			ctx.fill();
+			ctx.stroke();
+			ctx.textAlign = "left";
+			ctx.fillStyle = "#FFFFFF";
+			ctx.font = "bold 26px 'Segoe UI', Arial, sans-serif";
+			ctx.fillText(topic.short, x + 20, y + 45, columnWidth - 170);
+			ctx.textAlign = "right";
+			ctx.fillStyle = isDone ? "#A5D6A7" : "#B0BEC5";
+			ctx.font = "20px 'Segoe UI', Arial, sans-serif";
+			ctx.fillText(isDone ? "✓ Feito" : "Pendente", x + columnWidth - 18, y + 45);
+		});
+		ctx.textAlign = "left";
 
 		if (this._lastDialogueText) {
 			ctx.fillStyle = "#FFD54F";
-			ctx.font = "italic 24px 'Segoe UI', Arial, sans-serif";
-			this._drawWrappedText(ctx, `Paciente: "${this._lastDialogueText}"`, 40, 385, 940, 34);
+			ctx.font = "italic 23px 'Segoe UI', Arial, sans-serif";
+			this._drawWrappedText(ctx, `Paciente: "${this._lastDialogueText}"`, 40, 392, 940, 30);
 		}
 
 		ctx.fillStyle = "#81D4FA";
@@ -2107,13 +2614,23 @@ export class InteractionManager {
 			ctx.fillText(`• ${record.title}: ${timingLabel(record)}`, 40, 266 + index * 28);
 		});
 
+		const readinessNotes = [
+			...(report.readiness.missing.length ? [`faltou perguntar: ${report.readiness.missing.join("; ")}`] : []),
+			...report.readiness.findings.filter(finding => !finding.startsWith("Identificado") || finding.includes("não aguardou")),
+		];
+		if (readinessNotes.length) {
+			ctx.fillStyle = "#FFAB91";
+			ctx.font = "20px 'Segoe UI', Arial, sans-serif";
+			ctx.fillText(`Preparo: ${readinessNotes.join(" • ")}`, 40, 382, 944);
+		}
+
 		ctx.fillStyle = "#FFD54F";
 		ctx.font = "italic 22px 'Segoe UI', Arial, sans-serif";
 		if (report.stepsWithErrors.length) {
 			const steps = report.stepsWithErrors.map(step => `Passo ${step.checklistNumber} (${step.errors}×)`).join(", ");
-			this._drawWrappedText(ctx, `Tentativas incorretas: ${steps}`, 40, 400, 940, 28);
+			this._drawWrappedText(ctx, `Tentativas incorretas: ${steps}`, 40, 414, 940, 28);
 		} else {
-			ctx.fillText("✓ Todas as etapas físicas sem tentativas incorretas.", 40, 400);
+			ctx.fillText("✓ Todas as etapas físicas sem tentativas incorretas.", 40, 414);
 		}
 		ctx.fillText("Utilize o menu para reiniciar ou retornar.", 40, 466);
 
@@ -2140,22 +2657,30 @@ export class InteractionManager {
 	}
 
 	private _showFeedback(message: string, isSuccess: boolean): void {
-		if (!this._guidanceCard) return;
-		const toast = this._guidanceCard.querySelector("#hud-toast") as HTMLElement | null;
-		if (!toast) return;
+		this._feedbackState = { message: (isSuccess ? "✓ " : "⚠ ") + message, isSuccess, until: performance.now() + 3800 };
+		this._applyFeedback();
+	}
 
+	/** Shows the current feedback message in the panel's toast until it expires. */
+	private _applyFeedback(): void {
+		const toast = this._guidanceCard?.querySelector("#hud-toast") as HTMLElement | null;
 		if (this._feedbackTimeout) {
 			clearTimeout(this._feedbackTimeout);
 			this._feedbackTimeout = null;
 		}
-
-		toast.textContent = (isSuccess ? "✓ " : "⚠ ") + message;
-		toast.className = `step-toast-feedback ${isSuccess ? "step-toast-success" : "step-toast-warning"}`;
-		toast.hidden = false;
-
-		this._feedbackTimeout = setTimeout(() => {
+		const state = this._feedbackState;
+		const remaining = state ? state.until - performance.now() : 0;
+		if (!toast || !state || remaining <= 0) {
 			if (toast) toast.hidden = true;
-		}, 3800);
+			return;
+		}
+		toast.textContent = state.message;
+		toast.className = `step-toast-feedback ${state.isSuccess ? "step-toast-success" : "step-toast-warning"}`;
+		toast.hidden = false;
+		this._feedbackTimeout = setTimeout(() => {
+			toast.hidden = true;
+			this._feedbackState = null;
+		}, remaining);
 	}
 
 	public dispose(): void {
@@ -2196,6 +2721,15 @@ export class InteractionManager {
 		this._cuffHoses?.dispose(false, true);
 		this._cuffHoses = null;
 		this._chestpiece.dispose();
+		this._patientReactions.dispose();
+		for (const mesh of this._overlaid) if (!mesh.isDisposed()) mesh.renderOverlay = false;
+		this._overlaid.clear();
+		this._touchRingTexture?.dispose();
+		this._touchRingTexture = null;
+		this._touchRing?.dispose(false, true);
+		this._touchRing = null;
+		this._pulseIndicator?.dispose(false, true);
+		this._pulseIndicator = null;
 		this._arrowRoot?.dispose();
 		this._arrowRoot = null;
 		this._dialogueTriggerMesh?.dispose();
@@ -2210,12 +2744,8 @@ export class InteractionManager {
 		this._xrInflateTarget = null;
 		this._xrDeflationPauseTarget?.dispose();
 		this._xrDeflationPauseTarget = null;
-		this._xrPressureConfirmTarget?.dispose();
-		this._xrPressureConfirmTarget = null;
-		this._xrPressureInflateTarget?.dispose();
-		this._xrPressureInflateTarget = null;
-		this._xrPressurePauseTarget?.dispose();
-		this._xrPressurePauseTarget = null;
+		this._xrPressureBoardTargets.forEach(target => target.dispose());
+		this._xrPressureBoardTargets = [];
 		this._xrDialogueTargets.forEach(target => target.dispose());
 		this._xrDialogueTargets = [];
 		this._xrSlateTexture?.dispose();

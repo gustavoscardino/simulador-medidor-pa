@@ -86,7 +86,7 @@ import "@babylonjs/core/XR/features/WebXRHandTracking";
 import "@babylonjs/loaders/glTF";
 
 import { SimulationController } from "./simulation/SimulationController";
-import type { GuidanceMode, InteractionEvent, ScenarioConfig, SessionState } from "./simulation/types";
+import type { DialogueTopic, GuidanceMode, InteractionEvent, ScenarioConfig, SessionState } from "./simulation/types";
 import { StartMenu } from "./ui/StartMenu";
 import { InteractionManager } from "./interaction/InteractionManager";
 
@@ -158,6 +158,11 @@ export class App {
 		return performance.now() + this._simulatedOffsetMs;
 	}
 
+	/** Vibrates the XR controllers, when the learner uses them instead of tracked hands. */
+	public pulseHaptics(intensity: number, durationMs: number): void {
+		this._xr?.pulseHaptics(intensity, durationMs);
+	}
+
 	public getInteractionManager(): InteractionManager | null {
 		return this._interactionManager;
 	}
@@ -172,7 +177,12 @@ export class App {
 		return result;
 	}
 
-	public dispatchLateralDialogue(topicId: "identify-patient" | "check-readiness" | "explain-and-rest" | "inform-patient") {
+	/** Quiet rest the unguided dialogue waits for, covering any recent intake or exercise the patient reported. */
+	public getRequiredRestMs(): number {
+		return this._simulation?.getRequiredRestMs() ?? 300_000;
+	}
+
+	public dispatchLateralDialogue(topicId: DialogueTopic) {
 		if (this._loading || !this._simulation) return null;
 		const result = this._simulation.dispatchLateralDialogue(topicId);
 		if (result && result.accepted) {

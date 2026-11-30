@@ -1,6 +1,8 @@
 import { auscultatoryScenario, defaultConfig } from "./auscultatoryScenario.js";
 import { clinicalParameters as parameters, eligibleCuffs, requiredMaterials } from "./clinicalParameters.js";
-import type { ActionDefinition, CommunicationRecord, CommunicationTiming, InteractionEvent, MeasurementRecord, ScenarioConfig, SessionState } from "./types.js";
+import { defaultReadiness, readinessAnswer, readinessIssues, readinessObservationKeys, readinessObservationValue, readinessQuestionLabels } from "./readiness.js";
+import { READINESS_QUESTIONS } from "./types.js";
+import type { ActionDefinition, CommunicationRecord, CommunicationTiming, DialogueTopic, InteractionEvent, MeasurementRecord, ReadinessQuestion, ScenarioConfig, SessionState, SpokenDialogueTopic } from "./types.js";
 
 export const CONVERSATION_STEP_IDS = [
 	"identify-patient",
@@ -8,6 +10,16 @@ export const CONVERSATION_STEP_IDS = [
 	"explain-and-rest",
 	"inform-patient",
 ];
+
+/** Steps during which preparation, explanation and rest come too late. */
+const MEASUREMENT_STEP_IDS = [
+	"estimate-systolic", "place-earpieces", "place-bell", "inflate-for-auscultation",
+	"start-deflation", "identify-systolic", "identify-diastolic", "confirm-disappearance",
+	"persistent-sounds", "inform-patient", "remove-cuff", "final-hand-hygiene", "document-measurement",
+];
+
+/** Highest cuff pressure the gauge shows; the palpatory inflation stops there. */
+const MAX_CUFF_PRESSURE = 300;
 
 export const PRE_ESTABLISHED_STEP_IDS = [
 	"measure-arm-and-select-cuff",
@@ -46,6 +58,8 @@ export class SimulationController {
 			actionIndex: 0, steps: Object.fromEntries(auscultatoryScenario.map((step, index) => [step.id, { status: index === 0 ? "active" : "pending" }])),
 			observations: {}, instruments: { cuffPressure: 0, cuffAttached: false, selectedCuff: null },
 			timerStartedAt: null, attempts: [], completed: false,
+			// The guided dialogue plays recorded, fixed answers; case-specific answers are unguided only.
+			readiness: structuredClone(this._orderedDialogue ? defaultReadiness : this._initialConfig.readiness ?? defaultReadiness),
 			communicationRecords: {
 				"identify-patient": {
 					stepId: "identify-patient",
@@ -129,13 +143,23 @@ export class SimulationController {
 		});
 		const extraInflation = step?.id === "inflate-for-auscultation" && action?.rule === "inflate-stop"
 			&& event.type === "rapid-inflation-increment" && event.target === "cuff";
+		// Palpatory estimate: the learner pumps freely while feeling the radial pulse,
+		// then reports the pressure at which it disappeared.
+		const estimationInflation = step?.id === "estimate-systolic" && action?.type === "pulse-disappeared"
+			&& event.type === "estimation-inflation-increment" && event.target === "cuff";
 		const accepted = !!action && !!prerequisitesMet && (
 			(event.type === action.type && event.target === action.target && this._validate(action, event, now))
 			|| (extraInflation && this._validate({ ...action, type: "rapid-inflation-increment", rule: "inflate" }, event, now))
+			|| (estimationInflation && typeof event.value === "number"
+				&& event.value === state.instruments.cuffPressure + parameters.inflation.increment && event.value <= MAX_CUFF_PRESSURE)
 		);
 		const feedback = accepted ? "Ação realizada corretamente." : action?.feedback ?? "A simulação já foi concluída. Reinicie para tentar novamente.";
 		state.attempts.push({ timestamp: now, stepId: state.currentStepId, event: structuredClone(event), accepted, feedback });
 		if (!accepted || !step || !action) return { accepted, feedback };
+		if (estimationInflation) {
+			state.instruments.cuffPressure = event.value as number;
+			return { accepted, feedback };
+		}
 
     // Assign the event value to the observations
 		state.observations[`${step.id}:${event.type}`] = structuredClone(event.value ?? true);
@@ -146,7 +170,7 @@ export class SimulationController {
 		if (event.type === "cuff-removed") state.instruments.cuffAttached = false;
 		if (action.rule === "inflate" || extraInflation || ["pulse-disappearance", "release-start-timer"].includes(action.rule)
 			|| event.type === "remaining-air-released" || event.type === "sounds-at-zero-confirmed") state.instruments.cuffPressure = event.value as number;
-		if (event.type === "deflation-started") {
+		if (event.type === "deflation-started" || event.type === "slow-deflation-performed") {
 			this._deflationStartedAt = now;
 			this._deflationPausedAt = null;
 			this._deflationStartingPressure = state.instruments.cuffPressure;
@@ -167,17 +191,61 @@ export class SimulationController {
 		return { accepted, feedback };
 	}
 
-	public completeSpokenDialogue(topicId: "identify-patient" | "check-readiness" | "explain-and-rest" | "inform-patient"): boolean {
+	public completeSpokenDialogue(topicId: SpokenDialogueTopic): boolean {
 		if (!this._orderedDialogue || this._state.currentStepId !== topicId) return false;
 		const result = this.dispatchLateralDialogue(topicId);
 		if (result.accepted) this._completeStep(auscultatoryScenario.find(step => step.id === topicId)!.checklistNumber);
 		return result.accepted;
 	}
 
-	public dispatchLateralDialogue(topicId: "identify-patient" | "check-readiness" | "explain-and-rest" | "inform-patient"): { accepted: boolean; feedback: string; dialogueText: string } {
+	/** Quiet rest before measuring: 5 minutes, or longer to cover a reported recent exercise or intake. */
+	public getRequiredRestMs(): number {
+		const reported = readinessIssues(this._readiness())
+			.filter(issue => this._state.observations[readinessObservationKeys[issue.question]] !== undefined);
+		return Math.max(parameters.rest.milliseconds, ...reported.map(issue => issue.outstandingMs));
+	}
+
+	private _readiness() {
+		return this._state.readiness ?? defaultReadiness;
+	}
+
+	/** Records one preparation question; the checklist item completes once all three are asked. */
+	private _askReadiness(question: ReadinessQuestion): { accepted: boolean; feedback: string; dialogueText: string } {
+		const state = this._state;
+		const readiness = this._readiness();
+		state.observations[readinessObservationKeys[question]] = readinessObservationValue(question, readiness);
+		const dialogueText = readinessAnswer(question, readiness);
+		const issue = readinessIssues(readiness).find(item => item.question === question);
+		const pending = READINESS_QUESTIONS.filter(item => state.observations[readinessObservationKeys[item]] === undefined);
+		const record = state.communicationRecords?.["check-readiness"];
+		if (pending.length > 0 || state.steps["check-readiness"].status === "completed") {
+			const remaining = pending.map(item => readinessQuestionLabels[item]).join(", ");
+			const feedback = [
+				issue ? `Condição não atendida: ${issue.description}.` : "Resposta registrada.",
+				pending.length ? `Ainda faltam: ${remaining}.` : "",
+			].filter(Boolean).join(" ");
+			return { accepted: true, feedback, dialogueText };
+		}
+
+		state.steps["check-readiness"].status = "completed";
+		const isIdeal = !MEASUREMENT_STEP_IDS.includes(state.currentStepId ?? "");
+		const issues = readinessIssues(readiness);
+		const found = issues.length ? ` Condições não atendidas: ${issues.map(item => item.description).join("; ")}.` : "";
+		const feedback = (isIdeal
+			? "Condições de preparo (bexiga, exercício e ingestão) checadas no momento ideal."
+			: "Condições de preparo checadas tardiamente (após iniciar a medição).") + found;
+		if (record) {
+			Object.assign(record, { status: "completed", timing: isIdeal ? "ideal" : "late", physicalStepAtExecution: state.currentStepId, feedback });
+		}
+		return { accepted: true, feedback, dialogueText };
+	}
+
+	public dispatchLateralDialogue(topicId: DialogueTopic): { accepted: boolean; feedback: string; dialogueText: string } {
 		const state = this._state;
 		const config = state.config;
 		const currentPhysicalStep = state.currentStepId;
+
+		if ((READINESS_QUESTIONS as readonly string[]).includes(topicId)) return this._askReadiness(topicId as ReadinessQuestion);
 
 		if (topicId === "identify-patient") {
 			state.observations["identify-patient:introduced-self"] = true;
@@ -207,17 +275,13 @@ export class SimulationController {
 		}
 
 		if (topicId === "check-readiness") {
-			state.observations["check-readiness:bladder-checked"] = "empty";
-			state.observations["check-readiness:exercise-history-checked"] = 90;
-			state.observations["check-readiness:intake-history-checked"] = 30;
+			// The guided dialogue asks all three conditions in one exchange.
+			for (const question of READINESS_QUESTIONS) {
+				state.observations[readinessObservationKeys[question]] = readinessObservationValue(question, this._readiness());
+			}
 			state.steps["check-readiness"].status = "completed";
 
-			const measurementSteps = [
-				"estimate-systolic", "place-earpieces", "place-bell", "inflate-for-auscultation",
-				"start-deflation", "identify-systolic", "identify-diastolic", "confirm-disappearance",
-				"persistent-sounds", "inform-patient", "remove-cuff", "final-hand-hygiene", "document-measurement",
-			];
-			const isIdeal = !measurementSteps.includes(currentPhysicalStep ?? "");
+			const isIdeal = !MEASUREMENT_STEP_IDS.includes(currentPhysicalStep ?? "");
 			const timing: CommunicationTiming = isIdeal ? "ideal" : "late";
 			const feedback = isIdeal
 				? "Condições de preparo (bexiga, exercício ≥90 min, ingestão ≥30 min) checadas no momento ideal."
@@ -246,15 +310,16 @@ export class SimulationController {
 			state.observations["explain-and-rest:quiet-rest-finished"] = true;
 			state.steps["explain-and-rest"].status = "completed";
 
-			const measurementSteps = [
-				"estimate-systolic", "place-earpieces", "place-bell", "inflate-for-auscultation",
-				"start-deflation", "identify-systolic", "identify-diastolic", "confirm-disappearance",
-				"persistent-sounds", "inform-patient", "remove-cuff", "final-hand-hygiene", "document-measurement",
-			];
-			const isIdeal = !measurementSteps.includes(currentPhysicalStep ?? "");
+			const isIdeal = !MEASUREMENT_STEP_IDS.includes(currentPhysicalStep ?? "");
 			const timing: CommunicationTiming = isIdeal ? "ideal" : "late";
+			const restMs = this.getRequiredRestMs();
+			// Waiting before the measurement starts covers the interval a reported condition still needs.
+			if (isIdeal && restMs > parameters.rest.milliseconds) state.observations["check-readiness:interval-respected"] = true;
+			const restText = restMs > parameters.rest.milliseconds
+				? `repouso prolongado para ${Math.round(restMs / 60_000)} minutos, cobrindo o intervalo relatado pelo paciente`
+				: "repouso de 5 minutos";
 			const feedback = isIdeal
-				? "Orientações explicadas e repouso de 5 minutos cumprido antes da medição."
+				? `Orientações explicadas e ${restText} cumprido antes da medição.`
 				: "Orientações e repouso realizados tardiamente (após início da medição).";
 
 			if (state.communicationRecords) {
@@ -338,8 +403,9 @@ export class SimulationController {
 			case "pulse-disappearance": return numeric && value >= config.pressure.systolic;
 			case "systolic": {
 				// Keep the learner's displayed pressure reading, but allow two seconds
-				// to react to the first audible beat while deflation continues at 2 mmHg/s.
-				const responseWindow = action.type === "first-sound-recorded"
+				// to react to the first audible beat (or the returning radial pulse)
+				// while deflation continues at 2 mmHg/s.
+				const responseWindow = ["first-sound-recorded", "pulse-reappearance-recorded"].includes(action.type)
 					? parameters.deflation.mmHgPerSecond * 2
 					: 2;
 				return numeric && Math.abs(value - config.pressure.systolic) <= responseWindow;

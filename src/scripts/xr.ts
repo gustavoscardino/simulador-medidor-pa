@@ -18,8 +18,16 @@ export default class XR {
     private _onHandGrab: ((position: Vector3) => boolean) | null = null;
     private _onInstrumentHandFrame: ((frame: InstrumentHandFrame) => boolean) | null = null;
     private _onInstrumentHandLost: ((handId: string) => void) | null = null;
+    private _experience: WebXRDefaultExperience | null = null;
 
     public constructor(public scene: Scene) {}
+
+    /** Short vibration on every connected controller; tracked hands have no actuator. */
+    public pulseHaptics(intensity: number, durationMs: number): void {
+        for (const controller of this._experience?.input.controllers ?? []) {
+            controller.motionController?.pulse(intensity, durationMs).catch(() => false);
+        }
+    }
 
     public setStethoscopeInteractionHandlers(
         canGrab: () => boolean,
@@ -65,6 +73,7 @@ export default class XR {
             }
 
             console.log("XR experience created:", xr);
+            this._experience = xr;
 
             // Enable thumbstick smooth locomotion and snap turning for VR controllers
             try {

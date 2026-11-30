@@ -480,3 +480,87 @@ for (const { config } of patientCases) {
 		assert.equal(controller.completeSpokenDialogue("inform-patient"), false);
 	});
 }
+
+test("palpatory estimate: free inflation, early report rejected, slow deflation runs at 2 mmHg/s", () => {
+	const context = setup();
+	until(context, "pulse-disappeared");
+	const { controller, clock } = context;
+	const { systolic } = defaultConfig.pressure;
+	const pump = () => controller.dispatch({ type: "estimation-inflation-increment", target: "cuff", value: controller.getCuffPressure() + 10 });
+	// Increments must follow the gauge; a skipped value is rejected.
+	assert.equal(controller.dispatch({ type: "estimation-inflation-increment", target: "cuff", value: 50 }).accepted, false);
+	for (let i = 0; i < 5; i++) assert.equal(pump().accepted, true);
+	assert.equal(controller.getCuffPressure(), 50);
+	assert.equal(controller.getCurrentAction().type, "pulse-disappeared");
+	// Reporting the pulse gone while it is still palpable is an error.
+	assert.equal(controller.dispatch({ type: "pulse-disappeared", target: "cuff", value: 50 }).accepted, false);
+	while (controller.getCuffPressure() < systolic) assert.equal(pump().accepted, true);
+	const peak = controller.getCuffPressure();
+	assert.equal(controller.dispatch({ type: "pulse-disappeared", target: "cuff", value: peak }).accepted, true);
+	assert.equal(controller.dispatch({ type: "slow-deflation-performed", target: "cuff", value: true }).accepted, true);
+	assert.equal(controller.isDeflationActive(), true);
+	clock.advance(5000);
+	controller.advancePressure(clock.now());
+	assert.equal(controller.getCuffPressure(), peak - 10);
+	// The reading is the learner's: within two seconds of deflation of the reference.
+	assert.equal(controller.dispatch({ type: "pulse-reappearance-recorded", target: "gauge", value: systolic + 4 }).accepted, true);
+	assert.equal(controller.getSnapshot().observations["estimate-systolic:pulse-reappearance-recorded"], systolic + 4);
+	assert.equal(controller.dispatch({ type: "estimation-air-released", target: "cuff", value: 0 }).accepted, true);
+	assert.equal(controller.isDeflationActive(), false);
+	assert.equal(controller.getCuffPressure(), 0);
+});
+
+test("palpatory inflation stops at the gauge limit", () => {
+	const context = setup();
+	until(context, "pulse-disappeared");
+	const { controller } = context;
+	for (let pressure = 10; pressure <= 300; pressure += 10) {
+		assert.equal(controller.dispatch({ type: "estimation-inflation-increment", target: "cuff", value: pressure }).accepted, true);
+	}
+	assert.equal(controller.dispatch({ type: "estimation-inflation-increment", target: "cuff", value: 310 }).accepted, false);
+});
+
+test("evaluation readiness: three separate questions with case-specific answers", () => {
+	const bruno = patientCases.find(item => item.id === "bruno-large-cuff").config;
+	const controller = new SimulationController(bruno, new MockClock().now, true, false);
+	const bladder = controller.dispatchLateralDialogue("readiness-bladder");
+	assert.match(bladder.dialogueText, /vazia/);
+	assert.match(bladder.feedback, /Ainda faltam/);
+	assert.equal(controller.getSnapshot().steps["check-readiness"].status, "pending");
+	const intake = controller.dispatchLateralDialogue("readiness-intake");
+	assert.match(intake.dialogueText, /café há uns 10 minutos/);
+	assert.match(intake.feedback, /Condição não atendida/);
+	// The reported coffee extends the rest to cover the 30-minute interval.
+	assert.equal(controller.getRequiredRestMs(), 20 * 60_000);
+	const partial = buildDebrief(controller.getSnapshot());
+	assert.deepEqual(partial.readiness.missing, ["exercício nos últimos 90 min"]);
+	assert.equal(partial.communicationScore, 100 - 25 * 3 - 8);
+	controller.dispatchLateralDialogue("readiness-exercise");
+	const snapshot = controller.getSnapshot();
+	assert.equal(snapshot.steps["check-readiness"].status, "completed");
+	assert.equal(snapshot.communicationRecords["check-readiness"].status, "completed");
+	assert.match(snapshot.communicationRecords["check-readiness"].feedback, /um café há 10 min/);
+	controller.dispatchLateralDialogue("explain-and-rest");
+	const report = buildDebrief(controller.getSnapshot());
+	assert.deepEqual(report.readiness.missing, []);
+	assert.match(report.readiness.findings[0], /repouso cobriu o intervalo/);
+});
+
+test("evaluation readiness: an unasked condition is reported in the debrief", () => {
+	const diego = patientCases.find(item => item.id === "diego-persistent").config;
+	const controller = new SimulationController(diego, new MockClock().now, true, false);
+	controller.dispatchLateralDialogue("readiness-bladder");
+	controller.dispatchLateralDialogue("explain-and-rest");
+	const report = buildDebrief(controller.getSnapshot());
+	assert.equal(report.readiness.missing.length, 2);
+	assert.match(report.readiness.findings[0], /Não perguntado: o paciente tinha uma caminhada rápida há 45 min/);
+	assert.equal(controller.getRequiredRestMs(), 5 * 60_000);
+});
+
+test("the guided dialogue keeps the recorded answers regardless of the case", () => {
+	const bruno = patientCases.find(item => item.id === "bruno-large-cuff").config;
+	const controller = new SimulationController(bruno, new MockClock().now, true, true);
+	assert.equal(controller.getSnapshot().readiness.intakeMinutes, 120);
+	controller.dispatchLateralDialogue("check-readiness");
+	assert.deepEqual(buildDebrief(controller.getSnapshot()).readiness, { missing: [], findings: [] });
+});

@@ -77,19 +77,27 @@ try {
 			alcoholOnTray: inside(alcohol), cottonOnTray: inside(cotton),
 			labels: ["alcohol-bottle-label", "cotton-dish-label", "measuring-tape-ribbon"].every(name => !!scene.getMeshByName(name)),
 		};
-	}), { alcohol: "stethoscope", cotton: "stethoscope", alcoholPickable: true, cottonPickable: true, tapePickable: false, alcoholOnTray: true, cottonOnTray: true, labels: true });
+	}), { alcohol: "disinfection-supplies", cotton: "disinfection-supplies", alcoholPickable: true, cottonPickable: true, tapePickable: false, alcoholOnTray: true, cottonOnTray: true, labels: true });
 
-	// --- Touching the alcohol early must not advance anything; during step 2 both props count.
+	// --- Item 2 in two parts: soak the cotton, then wipe the chestpiece and the earpieces in order.
 	const state = () => evaluate("testApp.getSimulationSnapshot().currentStepId + ':' + testApp.getCurrentSimulationAction().type");
+	const touch = name => evaluate(`testApp.getInteractionManager().handleMeshInteraction(testApp._scene.getMeshByName("${name}"))`);
 	assert.equal(await state(), "initial-hand-hygiene:hand-hygiene-performed");
-	assert.equal(await evaluate('testApp.getInteractionManager().handleMeshInteraction(testApp._scene.getMeshByName("alcohol-bottle-body"))'), false);
+	assert.equal(await touch("alcohol-bottle-body"), false, "the alcohol is not the first step");
 	assert.equal(await state(), "initial-hand-hygiene:hand-hygiene-performed");
 	assert.equal(await evaluate("testApp.getInteractionManager().executeActiveActionFromScene()"), true);
 	assert.equal(await state(), "disinfect-stethoscope:chestpiece-disinfected");
-	assert.equal(await evaluate('testApp.getInteractionManager().handleMeshInteraction(testApp._scene.getMeshByName("alcohol-bottle-body"))'), true);
+	assert.equal(await touch("stethoscope_Object_7"), false, "wiping needs the soaked cotton first");
+	assert.equal(await touch("alcohol-bottle-body"), true);
+	assert.equal(await evaluate("testApp.getInteractionManager()._cottonReady"), true);
+	assert.equal(await state(), "disinfect-stethoscope:chestpiece-disinfected", "taking the cotton is not the disinfection itself");
+	assert.equal(await touch("stethoscope_Object_9"), false, "the earpieces come after the chestpiece");
+	assert.equal(await touch("stethoscope_Object_7"), true);
 	assert.equal(await state(), "disinfect-stethoscope:earpieces-disinfected");
-	assert.equal(await evaluate('testApp.getInteractionManager().handleMeshInteraction(testApp._scene.getMeshByName("cotton-dish-body"))'), true);
+	assert.equal(await touch("stethoscope_Object_11"), true);
 	assert.equal(await state(), "prepare-materials:materials-gathered");
+	assert.equal(await evaluate("testApp.getInteractionManager()._cottonReady"), false, "the cotton is used up");
+	assert.equal(await evaluate("testApp.getSimulationSnapshot().attempts.filter(attempt => !attempt.accepted).length"), 0, "guided hints are not recorded as errors");
 
 	// --- Walk the procedure up to the chestpiece placement.
 	const advance = () => run(() => {
@@ -99,6 +107,7 @@ try {
 		const type = testApp.getCurrentSimulationAction()?.type;
 		if (["identify-patient", "check-readiness", "explain-and-rest", "inform-patient"].includes(step)) return testApp.completeSpokenDialogue(step);
 		if (type === "estimation-wait-finished") testApp.advanceSimulatedTime(61000);
+		if (type === "pulse-disappeared" && snapshot.instruments.cuffPressure < snapshot.config.pressure.systolic) return manager._dispatchInflationIncrement();
 		// Deflation runs at 2 mmHg/s; jump simulated time to the pressure each reading needs.
 		const { systolic, diastolic } = snapshot.config.pressure;
 		const target = { "first-sound-recorded": systolic, "sound-disappearance-recorded": diastolic, "disappearance-confirmed": diastolic - 25 }[type];

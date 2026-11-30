@@ -54,6 +54,8 @@ try {
 	await send("Page.navigate", { url: appUrl });
 	await waitFor("!!document.querySelector('#start-button')");
 	await run(async () => { window.testApp = (await import(document.querySelector('script[src*="/src/main.ts"]').src)).app; });
+	// Fixed case: the pump counts below assume Ana's 118 mmHg estimate (the menu default is random).
+	await evaluate("document.querySelector('#patient-select').value = 'ana-standard'");
 	await evaluate("document.querySelector('#start-button').click()");
 	await waitFor("testApp.getSimulationSnapshot() !== null && !testApp._loading");
 	await run(() => testApp.resetSession("evaluation"));
@@ -71,7 +73,13 @@ try {
 		return gap > 0.10;
 	}), true, "Conversation trigger must remain above the head after animation updates");
 	await run(() => {
-		for (let index = 0; index < 80 && testApp.getSimulationSnapshot().currentStepId !== "inflate-for-auscultation"; index++) {
+		for (let index = 0; index < 120 && testApp.getSimulationSnapshot().currentStepId !== "inflate-for-auscultation"; index++) {
+			// Palpatory estimate: pump until the radial pulse disappears, as the learner would.
+			const palpating = testApp.getSimulationSnapshot();
+			if (testApp.getCurrentSimulationAction()?.type === "pulse-disappeared" && palpating.instruments.cuffPressure < palpating.config.pressure.systolic) {
+				if (!testApp.getInteractionManager()._dispatchInflationIncrement()) throw new Error("Palpatory inflation failed");
+				continue;
+			}
 			if (!testApp.getInteractionManager().executeActiveActionFromScene()) throw new Error("Preparation failed");
 		}
 		testApp.moveToStation("direito");

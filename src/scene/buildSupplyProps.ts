@@ -45,12 +45,13 @@ function labelPlane(scene: Scene, name: string, width: number, height: number, d
  * Small visual props from the checklist: the 70% alcohol bottle and cotton
  * used to disinfect the stethoscope (item 2), and the measuring tape used to
  * size the cuff (item 9, a pre-established step in this simulator). The
- * alcohol and cotton act as the stethoscope-disinfection target; the tape is
+ * alcohol and cotton are taken first, then wiped on the stethoscope; the tape is
  * scenery and is never pickable, so touching it cannot count as a wrong action.
  */
 export function buildSupplyProps(scene: Scene, surfaces: { trayTopY: number; counterTopY: number }): SupplyProps {
 	const { alcohol: alcoholSpot, cotton: cottonSpot, tape: tapeSpot } = clinicalLayout.supplyProps;
-	const disinfection = { assetId: "disinfection-supplies", logicalTarget: "stethoscope" };
+	// Their own target: soaking the cotton is the first half of item 2, not the stethoscope itself.
+	const disinfection = { assetId: "disinfection-supplies", logicalTarget: "disinfection-supplies" };
 
 	// --- Alcohol 70%: white bottle, blue flip cap, printed label.
 	const alcohol = new TransformNode("alcohol-bottle-root", scene);

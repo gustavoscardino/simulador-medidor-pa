@@ -74,13 +74,21 @@ try {
 	await send("Page.navigate", { url: appUrl });
 	await waitFor("!!document.querySelector('#start-button')");
 	await run(async () => { window.testApp = (await import(document.querySelector('script[src*="/src/main.ts"]').src)).app; });
+	// Fixed case: the click counts below assume Ana's 118 mmHg estimate (the menu default is random).
+	await evaluate("document.querySelector('#patient-select').value = 'ana-standard'");
 	await evaluate("document.querySelector('#start-button').click()");
 	await waitFor("testApp.getSimulationSnapshot() !== null && !testApp._loading");
 	await run(() => {
-		for (let index = 0; index < 80 && testApp.getSimulationSnapshot().currentStepId !== "inflate-for-auscultation"; index++) {
+		for (let index = 0; index < 120 && testApp.getSimulationSnapshot().currentStepId !== "inflate-for-auscultation"; index++) {
 			// Privileged fixture: dialogue playback is covered by dialogue.browser.mjs.
 			if (["identify-patient", "check-readiness", "explain-and-rest", "inform-patient"].includes(testApp.getSimulationSnapshot().currentStepId)) {
 				testApp.completeSpokenDialogue(testApp.getSimulationSnapshot().currentStepId);
+				continue;
+			}
+			// Palpatory estimate: pump until the radial pulse disappears, as the learner would.
+			const palpating = testApp.getSimulationSnapshot();
+			if (testApp.getCurrentSimulationAction()?.type === "pulse-disappeared" && palpating.instruments.cuffPressure < palpating.config.pressure.systolic) {
+				if (!testApp.getInteractionManager()._dispatchInflationIncrement()) throw new Error("Palpatory inflation failed");
 				continue;
 			}
 			if (!testApp.getInteractionManager().executeActiveActionFromScene()) throw new Error("Preparation failed");
@@ -164,10 +172,16 @@ try {
 			if (testApp._scene !== scene || testApp.getGuidanceMode() !== mode) throw new Error("In-place mode reset failed");
 			if (!original.isEnabled() || scene.getMeshByName("instrument-bulb") !== bulb || bulb.isDisposed()) throw new Error("In-place reset destroyed the physical instrument");
 			if (scene.meshes.filter(mesh => mesh.name === "instrument-valve").length !== 1) throw new Error("Duplicate instrument controls");
-			for (let index = 0; index < 80 && testApp.getSimulationSnapshot().currentStepId !== "inflate-for-auscultation"; index++) {
+			for (let index = 0; index < 120 && testApp.getSimulationSnapshot().currentStepId !== "inflate-for-auscultation"; index++) {
 				// Privileged fixture: dialogue playback is covered by dialogue.browser.mjs.
 				if (["identify-patient", "check-readiness", "explain-and-rest", "inform-patient"].includes(testApp.getSimulationSnapshot().currentStepId)) {
 					testApp.completeSpokenDialogue(testApp.getSimulationSnapshot().currentStepId);
+					continue;
+				}
+				// Palpatory estimate: pump until the radial pulse disappears, as the learner would.
+				const palpating = testApp.getSimulationSnapshot();
+				if (testApp.getCurrentSimulationAction()?.type === "pulse-disappeared" && palpating.instruments.cuffPressure < palpating.config.pressure.systolic) {
+					if (!testApp.getInteractionManager()._dispatchInflationIncrement()) throw new Error("Palpatory inflation failed");
 					continue;
 				}
 				if (!testApp.getInteractionManager().executeActiveActionFromScene()) throw new Error("Reset preparation failed");

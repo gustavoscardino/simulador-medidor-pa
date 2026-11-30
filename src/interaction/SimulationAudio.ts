@@ -14,7 +14,11 @@ export class SimulationAudio {
 	private _nextKorotkoffBeatAt = 0;
 	private _korotkoffListening = false;
 
-	public updateKorotkoff(snapshot: SessionState | null, pressure: number): void {
+	/**
+	 * @param contact 1 while the chestpiece rests on the artery; lower values
+	 * (a hand-tracked learner moved the chestpiece away) muffle the beats.
+	 */
+	public updateKorotkoff(snapshot: SessionState | null, pressure: number, contact = 1): void {
 		const placedEarpieces = Boolean(snapshot?.observations["place-earpieces:earpieces-placed"]);
 		const placedChestpiece = Boolean(snapshot?.observations["place-bell:chestpiece-placed"]);
 		const listening = Boolean(snapshot && placedEarpieces && placedChestpiece
@@ -43,11 +47,11 @@ export class SimulationAudio {
 		else if (pressure > systolic - (systolic - diastolic) * 0.35) phase = "II";
 		else if (pressure > phaseFourStart) phase = "III";
 		else phase = "IV";
-		this._playKorotkoffBeat(phase);
+		this._playKorotkoffBeat(phase, contact);
 		this._nextKorotkoffBeatAt = now + 60 / 72;
 	}
 
-	private _playKorotkoffBeat(phase: KorotkoffPhase): void {
+	private _playKorotkoffBeat(phase: KorotkoffPhase, contact: number): void {
 		const ctx = this._audioCtx;
 		if (!ctx || ctx.state !== "running") return;
 		const settings = {
@@ -73,9 +77,11 @@ export class SimulationAudio {
 		const gain = ctx.createGain();
 		source.buffer = buffer;
 		filter.type = "bandpass";
-		filter.frequency.setValueAtTime(settings.cutoff, start);
+		// Away from the artery only a faint, dull thud reaches the earpieces.
+		const touching = contact >= 0.5;
+		filter.frequency.setValueAtTime(touching ? settings.cutoff : settings.cutoff * 0.35, start);
 		filter.Q.setValueAtTime(settings.q, start);
-		gain.gain.setValueAtTime(settings.level, start);
+		gain.gain.setValueAtTime(settings.level * (touching ? 1 : 0.15), start);
 		gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
 		source.connect(filter);
 		filter.connect(gain);
@@ -84,15 +90,55 @@ export class SimulationAudio {
 		source.stop(start + duration);
 	}
 
+	/** Creates the context on first use (always after a learner action) and wakes it if suspended. */
+	private _context(): AudioContext | null {
+		const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+		if (!AudioContextClass) return null;
+		if (!this._audioCtx) this._audioCtx = new AudioContextClass();
+		// A pending resume rejects once the session closes the context; nothing to do then.
+		if (this._audioCtx.state === "suspended") this._audioCtx.resume().catch(() => {});
+		return this._audioCtx;
+	}
+
+	/** Short mechanical sound: the rubber bulb squeezing, or the metal valve turning with a hiss of air. */
+	public playInstrumentClick(kind: "bulb" | "valve"): void {
+		try {
+			const ctx = this._context();
+			if (!ctx) return;
+			const start = ctx.currentTime;
+			const duration = kind === "bulb" ? 0.09 : 0.22;
+			const frameCount = Math.ceil(ctx.sampleRate * duration);
+			const buffer = ctx.createBuffer(1, frameCount, ctx.sampleRate);
+			const data = buffer.getChannelData(0);
+			for (let i = 0; i < frameCount; i++) {
+				const elapsed = i / ctx.sampleRate;
+				// The valve starts with a sharp click, then air escapes.
+				const envelope = kind === "bulb"
+					? Math.exp(-elapsed / 0.03)
+					: (elapsed < 0.012 ? 1 : 0.35 * Math.exp(-(elapsed - 0.012) / 0.08));
+				data[i] = (Math.random() * 2 - 1) * envelope;
+			}
+			const source = ctx.createBufferSource();
+			const filter = ctx.createBiquadFilter();
+			const gain = ctx.createGain();
+			source.buffer = buffer;
+			filter.type = kind === "bulb" ? "lowpass" : "highpass";
+			filter.frequency.setValueAtTime(kind === "bulb" ? 420 : 1800, start);
+			gain.gain.setValueAtTime(kind === "bulb" ? 0.22 : 0.1, start);
+			source.connect(filter);
+			filter.connect(gain);
+			gain.connect(ctx.destination);
+			source.start(start);
+			source.stop(start + duration);
+		} catch {
+			// Audio context blocked or unsupported
+		}
+	}
+
 	public playChime(isSuccess: boolean): void {
 		try {
-			const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-			if (!AudioContextClass) return;
-			if (!this._audioCtx) this._audioCtx = new AudioContextClass();
-			// A pending resume rejects once the session closes the context; nothing to do then.
-			if (this._audioCtx.state === "suspended") this._audioCtx.resume().catch(() => {});
-
-			const ctx = this._audioCtx;
+			const ctx = this._context();
+			if (!ctx) return;
 			const osc = ctx.createOscillator();
 			const gain = ctx.createGain();
 			osc.connect(gain);

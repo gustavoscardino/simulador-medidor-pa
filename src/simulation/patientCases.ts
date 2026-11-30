@@ -20,10 +20,11 @@ export const patientCases: PatientCase[] = [
 		},
 	},
 	{
-		id: "bruno-large-cuff", description: "Braço de maior circunferência e valores de pressão maiores.",
+		id: "bruno-large-cuff", description: "Braço de maior circunferência e valores maiores; tomou café há 10 minutos.",
 		config: {
 			patient: { name: "Bruno", voiceProfile: "male", dateOfBirth: "1965-09-23", armCircumferenceCm: 40 },
 			pressure: { systolic: 158, diastolic: 94 }, persistentSounds: false, arm: "direito",
+			readiness: { bladder: "empty", exerciseMinutes: 180, intakeMinutes: 10, intakeItem: "um café" },
 		},
 	},
 	{
@@ -34,10 +35,11 @@ export const patientCases: PatientCase[] = [
 		},
 	},
 	{
-		id: "diego-persistent", description: "Sons persistentes até zero; registro do abafamento.",
+		id: "diego-persistent", description: "Sons persistentes até zero; registro do abafamento; caminhou há 45 minutos.",
 		config: {
 			patient: { name: "Diego", voiceProfile: "male", dateOfBirth: "1988-11-19", armCircumferenceCm: 33 },
 			pressure: { systolic: 126, diastolic: 72 }, persistentSounds: true, arm: "direito",
+			readiness: { bladder: "empty", exerciseMinutes: 45, exerciseItem: "uma caminhada rápida", intakeMinutes: 120 },
 		},
 	},
 	{

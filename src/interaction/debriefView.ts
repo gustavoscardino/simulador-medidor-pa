@@ -15,6 +15,17 @@ export const timingLabel = (record: CommunicationRecord): string => {
 
 const reading = (value: number | null): string => value === null ? "não registrada" : `${value} mmHg`;
 
+/** Preparation questions left out and conditions the patient reported (checklist item 6). */
+function readinessHtml(report: DebriefReport): string {
+	const { missing, findings } = report.readiness;
+	if (!missing.length && !findings.length) return "";
+	const items = [
+		...(missing.length ? [`⚠ Perguntas de preparo não feitas: ${missing.join("; ")}.`] : []),
+		...findings.map(finding => `${finding.startsWith("Identificado") && !finding.includes("não aguardou") ? "✓" : "⚠"} ${finding}`),
+	];
+	return `<ul class="debrief-list">${items.map(item => `<li>${item}</li>`).join("")}</ul>`;
+}
+
 export function diastolicLabel(report: DebriefReport): string {
 	return report.readings.persistentSounds ? "Abafamento" : "Diastólica";
 }
@@ -62,6 +73,7 @@ export function renderDebriefHtml(report: DebriefReport): string {
 						${timingBadge(record)}
 					</div>
 					<p class="debrief-item-detail">${record.feedback}</p>
+					${record.stepId === "check-readiness" ? readinessHtml(report) : ""}
 				</div>`).join("")}
 		</div>
 
