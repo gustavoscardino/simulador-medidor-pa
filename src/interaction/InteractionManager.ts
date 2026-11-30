@@ -1585,16 +1585,23 @@ export class InteractionManager {
 
 		if (result.accepted) {
 			this._applyAcceptedVisual(event);
+			if (result.inaccurate) {
+				// Any reading is recorded; only the tutorial says it is off. Without guidance it shows in the debrief.
+				const guided = !this._isEvaluationMode();
+				this._showFeedback(guided
+					? `Leitura de ${event.value} mmHg registrada, mas fora do esperado para este paciente. Ela aparecerá no relatório final.`
+					: "Leitura registrada.", !guided);
+				this._audio.playChime(!guided);
+				this._updateGuidance();
+				return true;
+			}
 			const cue = this._isEvaluationMode() ? undefined : tutorialSuccessCues[event.type];
 			this._showFeedback(cue ?? (result.feedback || "Ação realizada corretamente."), true);
 			this._audio.playChime(true);
 			this._updateGuidance();
 			return true;
 		} else {
-			const feedback = event.type === "first-sound-recorded"
-				? `Leitura de ${event.value ?? "—"} mmHg não aceita. Pause ao ouvir a primeira batida; se ela já passou, reinicie a sessão para tentar novamente.`
-				: result.feedback || "Ação não aceita.";
-			this._showFeedback(feedback, false);
+			this._showFeedback(result.feedback || "Ação não aceita.", false);
 			this._audio.playChime(false);
 			return false;
 		}
@@ -2640,7 +2647,10 @@ export class InteractionManager {
 		const reading = (value: number | null) => value === null ? "—" : `${value}`;
 		ctx.fillStyle = "#FFFFFF";
 		ctx.font = "22px 'Segoe UI', Arial, sans-serif";
-		ctx.fillText(`Registrado: ${reading(readings.recordedSystolic)}/${reading(readings.recordedDiastolic)} mmHg • Referência do caso: ${readings.referenceSystolic}/${readings.referenceDiastolic} mmHg`, 40, 190);
+		const off = [readings.estimateAccurate, readings.systolicAccurate, readings.diastolicAccurate].some(accurate => accurate === false);
+		ctx.fillStyle = off ? "#FFAB91" : "#FFFFFF";
+		ctx.fillText(`Registrado: ${reading(readings.recordedSystolic)}/${reading(readings.recordedDiastolic)} mmHg (estimativa ${reading(readings.recordedEstimate)})${off ? " ⚠ fora da tolerância" : ""} • Referência: ${readings.referenceSystolic}/${readings.referenceDiastolic} mmHg`, 40, 190, 944);
+		ctx.fillStyle = "#FFFFFF";
 
 		ctx.font = "bold 24px 'Segoe UI', Arial, sans-serif";
 		ctx.fillText("Comunicação:", 40, 236);

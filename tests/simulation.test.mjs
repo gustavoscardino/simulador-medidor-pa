@@ -85,14 +85,17 @@ for (const patientCase of patientCases) {
 		assert.equal(session.instruments.cuffAttached, false);
 	});
 	if (patientCase.id !== "ana-standard") {
-		test(`${patientCase.id}: rejects Ana's identity and pressure instead of accepting default answers`, () => {
+		test(`${patientCase.id}: rejects Ana's identity and flags Ana's pressure as outside the tolerance`, () => {
 			const context = setup(patientCase.config);
 			until(context, "name-confirmed");
 			assert.equal(context.controller.dispatch({ type: "name-confirmed", target: "patient", value: "Ana" }).accepted, false);
 			until(context, "birth-date-confirmed");
 			assert.equal(context.controller.dispatch({ type: "birth-date-confirmed", target: "patient", value: "1980-05-12" }).accepted, false);
 			until(context, "first-sound-recorded");
-			assert.equal(context.controller.dispatch({ type: "first-sound-recorded", target: "gauge", value: 118 }).accepted, false);
+			// Any gauge value is recorded, so the debrief can show it; Ana's 118 is flagged for this patient.
+			const recorded = context.controller.dispatch({ type: "first-sound-recorded", target: "gauge", value: 118 });
+			assert.equal(recorded.accepted, true);
+			assert.equal(recorded.inaccurate, true);
 			until(context, "measurement-documented");
 			const event = nextMockEvent(context.controller, context.clock);
 			assert.equal(context.controller.dispatch({ ...event, value: { ...event.value, systolic: 118, diastolic: 66 } }).accepted, false);
@@ -563,4 +566,31 @@ test("the guided dialogue keeps the recorded answers regardless of the case", ()
 	assert.equal(controller.getSnapshot().readiness.intakeMinutes, 120);
 	controller.dispatchLateralDialogue("check-readiness");
 	assert.deepEqual(buildDebrief(controller.getSnapshot()).readiness, { missing: [], findings: [] });
+});
+
+test("readings far from the reference are recorded, flagged, scored and shown in the debrief", () => {
+	const context = setup();
+	const { controller } = context;
+	const { systolic, diastolic } = defaultConfig.pressure;
+	until(context, "first-sound-recorded");
+	const first = controller.dispatch({ type: "first-sound-recorded", target: "gauge", value: systolic + 30 });
+	assert.deepEqual([first.accepted, first.inaccurate], [true, true]);
+	assert.match(first.feedback, /fora da tolerância/);
+	assert.equal(controller.getSnapshot().observations["identify-systolic:first-sound-recorded"], systolic + 30);
+	// A value the gauge cannot show is still rejected.
+	until(context, "sound-disappearance-recorded");
+	assert.equal(controller.dispatch({ type: "sound-disappearance-recorded", target: "gauge", value: 350 }).accepted, false);
+	const low = controller.dispatch({ type: "sound-disappearance-recorded", target: "gauge", value: diastolic + 20 });
+	assert.deepEqual([low.accepted, low.inaccurate], [true, true]);
+	// Listening continues 20–30 mmHg below the diastolic the learner recorded.
+	assert.equal(controller.dispatch({ type: "disappearance-confirmed", target: "stethoscope", value: diastolic - 25 }).accepted, false);
+	assert.equal(controller.dispatch({ type: "disappearance-confirmed", target: "stethoscope", value: diastolic - 5 }).accepted, true);
+	const report = buildDebrief(finish(context));
+	assert.equal(report.readings.recordedSystolic, systolic + 30);
+	assert.equal(report.readings.recordedDiastolic, diastolic + 20);
+	assert.deepEqual([report.readings.estimateAccurate, report.readings.systolicAccurate, report.readings.diastolicAccurate], [true, false, false]);
+	const flagged = report.stepsWithErrors.map(step => step.stepId);
+	assert.ok(flagged.includes("identify-systolic") && flagged.includes("identify-diastolic"));
+	assert.match(report.stepsWithErrors.find(step => step.stepId === "identify-systolic").lastFeedback, /fora da tolerância/);
+	assert.ok(report.physicalScore < 100);
 });

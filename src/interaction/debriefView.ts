@@ -15,6 +15,9 @@ export const timingLabel = (record: CommunicationRecord): string => {
 
 const reading = (value: number | null): string => value === null ? "não registrada" : `${value} mmHg`;
 
+/** ✓ within tolerance, ⚠ recorded outside it, nothing when no value was recorded. */
+export const accuracyMark = (accurate: boolean | null): string => accurate === null ? "" : accurate ? "✓" : "⚠ fora da tolerância —";
+
 /** Preparation questions left out and conditions the patient reported (checklist item 6). */
 function readinessHtml(report: DebriefReport): string {
 	const { missing, findings } = report.readiness;
@@ -59,8 +62,9 @@ export function renderDebriefHtml(report: DebriefReport): string {
 		<div class="debrief-section">
 			<h4 class="debrief-section-title">📈 Valores Registrados</h4>
 			<ul class="debrief-list">
-				<li>Sistólica: ${reading(readings.recordedSystolic)} (referência do caso: ${readings.referenceSystolic} mmHg)</li>
-				<li>${diastolicLabel(report)}: ${reading(readings.recordedDiastolic)} (referência do caso: ${readings.referenceDiastolic} mmHg)</li>
+				<li>${accuracyMark(readings.estimateAccurate)} Estimativa palpatória: ${reading(readings.recordedEstimate)} (referência do caso: ${readings.referenceSystolic} mmHg)</li>
+				<li>${accuracyMark(readings.systolicAccurate)} Sistólica: ${reading(readings.recordedSystolic)} (referência do caso: ${readings.referenceSystolic} mmHg)</li>
+				<li>${accuracyMark(readings.diastolicAccurate)} ${diastolicLabel(report)}: ${reading(readings.recordedDiastolic)} (referência do caso: ${readings.referenceDiastolic} mmHg)</li>
 			</ul>
 		</div>
 

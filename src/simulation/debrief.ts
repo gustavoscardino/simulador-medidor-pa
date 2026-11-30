@@ -16,9 +16,15 @@ export interface StepAssessment {
 export interface ReadingAssessment {
 	recordedSystolic: number | null;
 	recordedDiastolic: number | null;
+	/** Palpatory estimate (item 14). */
+	recordedEstimate: number | null;
 	referenceSystolic: number;
 	referenceDiastolic: number;
 	persistentSounds: boolean;
+	/** False when the recorded value was outside the tolerance; null when nothing was recorded. */
+	systolicAccurate: boolean | null;
+	diastolicAccurate: boolean | null;
+	estimateAccurate: boolean | null;
 }
 
 /** The three preparation questions of checklist item 6, asked one by one in evaluation. */
@@ -42,7 +48,8 @@ export interface DebriefReport {
 }
 
 // Scoring policy (formative, not clinically validated): each physical step is
-// worth one point, losing half a point per rejected attempt; communication
+// worth one point, losing half a point per rejected attempt or reading recorded
+// outside its tolerance; communication
 // loses 25 points per omitted topic and 10 per mistimed one. Both halves weigh 50%.
 const errorPenalty = 0.5;
 const omittedCommunicationPenalty = 25;
@@ -70,7 +77,7 @@ export function buildDebrief(session: SessionState): DebriefReport {
 		!excluded.has(step.id) && session.steps[step.id]?.status === "completed");
 
 	const assessments = physicalSteps.map(step => {
-		const rejected = session.attempts.filter(attempt => attempt.stepId === step.id && !attempt.accepted);
+		const rejected = session.attempts.filter(attempt => attempt.stepId === step.id && (!attempt.accepted || attempt.inaccurate));
 		return {
 			stepId: step.id,
 			checklistNumber: step.checklistNumber,
@@ -103,6 +110,13 @@ export function buildDebrief(session: SessionState): DebriefReport {
 		return typeof value === "number" ? value : null;
 	};
 
+	// Accuracy of the reading that was finally recorded for each action.
+	const accuracy = (type: string): boolean | null => {
+		const recorded = session.attempts.filter(attempt => attempt.accepted && attempt.event.type === type).at(-1);
+		return recorded ? !recorded.inaccurate : null;
+	};
+	const diastolicType = persistentSounds ? "muffling-recorded" : "sound-disappearance-recorded";
+
 	return {
 		totalScore: Math.round(physicalScore * 0.5 + communicationScore * 0.5),
 		physicalScore,
@@ -113,9 +127,13 @@ export function buildDebrief(session: SessionState): DebriefReport {
 		readings: {
 			recordedSystolic: observed("identify-systolic:first-sound-recorded"),
 			recordedDiastolic: observed(persistentSounds ? "persistent-sounds:muffling-recorded" : "identify-diastolic:sound-disappearance-recorded"),
+			recordedEstimate: observed("estimate-systolic:pulse-reappearance-recorded"),
 			referenceSystolic: pressure.systolic,
 			referenceDiastolic: pressure.diastolic,
 			persistentSounds,
+			systolicAccurate: accuracy("first-sound-recorded"),
+			diastolicAccurate: accuracy(diastolicType),
+			estimateAccurate: accuracy("pulse-reappearance-recorded"),
 		},
 		communication,
 		readiness,

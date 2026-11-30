@@ -112,7 +112,11 @@ try {
 		const { systolic, diastolic } = snapshot.config.pressure;
 		const target = { "first-sound-recorded": systolic, "sound-disappearance-recorded": diastolic, "disappearance-confirmed": diastolic - 25 }[type];
 		const current = testApp._simulation.getCuffPressure();
-		if (target !== undefined && current > target) testApp.advanceSimulatedTime((current - target) / 2 * 1000);
+		if (target !== undefined && current > target) {
+			testApp.advanceSimulatedTime((current - target) / 2 * 1000);
+			// Apply the jump now, as the render loop would, so the reading is the one on the gauge.
+			testApp._simulation.advancePressure(testApp.getSimulatedTime());
+		}
 		return manager.executeActiveActionFromScene();
 	});
 	for (let guard = 0; guard < 120 && (await evaluate("testApp.getCurrentSimulationAction()?.type")) !== "chestpiece-placed"; guard++) await advance();

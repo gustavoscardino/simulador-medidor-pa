@@ -21,6 +21,13 @@ const MEASUREMENT_STEP_IDS = [
 /** Highest cuff pressure the gauge shows; the palpatory inflation stops there. */
 const MAX_CUFF_PRESSURE = 300;
 
+/**
+ * Rules of the pressure readings the learner writes down. Any value the gauge can
+ * show is recorded, even far from the case reference, so the debrief can show it;
+ * a value outside the tolerance is flagged as inaccurate and scored as an error.
+ */
+const READING_RULES = new Set(["systolic", "diastolic", "muffling"]);
+
 export const PRE_ESTABLISHED_STEP_IDS = [
 	"measure-arm-and-select-cuff",
 	"position-patient",
@@ -129,7 +136,7 @@ export class SimulationController {
 		return step ? structuredClone(step.completionConditions[this._state.actionIndex]) : null;
 	}
 
-	public dispatch(event: InteractionEvent): { accepted: boolean; feedback: string } {
+	public dispatch(event: InteractionEvent): { accepted: boolean; feedback: string; inaccurate?: boolean } {
 		const now = this._clock();
 		this.advancePressure(now);
 		const state = this._state;
@@ -153,8 +160,12 @@ export class SimulationController {
 			|| (estimationInflation && typeof event.value === "number"
 				&& event.value === state.instruments.cuffPressure + parameters.inflation.increment && event.value <= MAX_CUFF_PRESSURE)
 		);
-		const feedback = accepted ? "Ação realizada corretamente." : action?.feedback ?? "A simulação já foi concluída. Reinicie para tentar novamente.";
-		state.attempts.push({ timestamp: now, stepId: state.currentStepId, event: structuredClone(event), accepted, feedback });
+		const inaccurate = accepted && !!action && READING_RULES.has(action.rule) && event.type === action.type
+			&& !this._withinTolerance(action, event.value as number);
+		const feedback = inaccurate
+			? `Leitura de ${event.value} mmHg registrada fora da tolerância (referência do caso: ${this._readingReference(action)} mmHg).`
+			: accepted ? "Ação realizada corretamente." : action?.feedback ?? "A simulação já foi concluída. Reinicie para tentar novamente.";
+		state.attempts.push({ timestamp: now, stepId: state.currentStepId, event: structuredClone(event), accepted, feedback, ...(inaccurate ? { inaccurate } : {}) });
 		if (!accepted || !step || !action) return { accepted, feedback };
 		if (estimationInflation) {
 			state.instruments.cuffPressure = event.value as number;
@@ -188,7 +199,7 @@ export class SimulationController {
 		if (extraInflation) return { accepted, feedback };
 		state.actionIndex++;
 		if (state.actionIndex === step.completionConditions.length) this._completeStep(step.checklistNumber);
-		return { accepted, feedback };
+		return { accepted, feedback, ...(inaccurate ? { inaccurate } : {}) };
 	}
 
 	public completeSpokenDialogue(topicId: SpokenDialogueTopic): boolean {
@@ -401,16 +412,9 @@ export class SimulationController {
 			case "cuff": return typeof value === "string" && eligibleCuffs(config.patient.armCircumferenceCm).includes(value);
 			case "offset": return numeric && value >= parameters.cuffOffset.minCm && value <= parameters.cuffOffset.maxCm;
 			case "pulse-disappearance": return numeric && value >= config.pressure.systolic;
-			case "systolic": {
-				// Keep the learner's displayed pressure reading, but allow two seconds
-				// to react to the first audible beat (or the returning radial pulse)
-				// while deflation continues at 2 mmHg/s.
-				const responseWindow = ["first-sound-recorded", "pulse-reappearance-recorded"].includes(action.type)
-					? parameters.deflation.mmHgPerSecond * 2
-					: 2;
-				return numeric && Math.abs(value - config.pressure.systolic) <= responseWindow;
-			}
-			case "diastolic": return numeric && Math.abs(value - config.pressure.diastolic) <= 2;
+			// Readings: anything the gauge can show is recorded; _withinTolerance judges it.
+			case "systolic":
+			case "diastolic": return numeric && value >= 0 && value <= MAX_CUFF_PRESSURE;
 			case "release-start-timer": return value === 0;
 			case "estimation-wait": return value === true && elapsed >= parameters.estimationWait.minMs;
 			case "chestpiece": return value === "bell" || value === "diaphragm";
@@ -418,9 +422,14 @@ export class SimulationController {
 			case "inflate-stop": return value === true
 				&& instruments.cuffPressure >= this._estimate() + parameters.inflation.minAboveEstimate
 				&& instruments.cuffPressure <= this._estimate() + parameters.inflation.maxAboveEstimate;
-			case "muffling": return numeric && Math.abs(value - config.pressure.diastolic) <= 2;
+			case "muffling": return numeric && value >= 0 && value <= MAX_CUFF_PRESSURE;
 			case "deflation": return value === parameters.deflation.mmHgPerSecond;
-			case "confirmation": return numeric && config.pressure.diastolic - value >= parameters.confirmation.minDrop && config.pressure.diastolic - value <= parameters.confirmation.maxDrop;
+			case "confirmation": {
+				// Keep listening 20–30 mmHg below the diastolic the learner recorded.
+				const recorded = this._state.observations["identify-diastolic:sound-disappearance-recorded"];
+				const diastolic = typeof recorded === "number" ? recorded : config.pressure.diastolic;
+				return numeric && diastolic - value >= parameters.confirmation.minDrop && diastolic - value <= parameters.confirmation.maxDrop;
+			}
 			case "readings": return this._validReadings(value);
 			case "documentation": {
 				if (!this._validReadings(value)) return false;
@@ -434,6 +443,21 @@ export class SimulationController {
 					throw new Error(`Condição desconhecida: ${JSON.stringify(unhandled)}`);
 				}
 		}
+	}
+
+	private _readingReference(action: ActionDefinition): number {
+		return action.rule === "systolic" ? this._state.config.pressure.systolic : this._state.config.pressure.diastolic;
+	}
+
+	/**
+	 * Tolerance around the case reference. The systolic readings allow two seconds of
+	 * deflation at 2 mmHg/s to react to the first beat or the returning radial pulse.
+	 */
+	private _withinTolerance(action: ActionDefinition, value: number): boolean {
+		const window = action.rule === "systolic" && ["first-sound-recorded", "pulse-reappearance-recorded"].includes(action.type)
+			? parameters.deflation.mmHgPerSecond * 2
+			: 2;
+		return Math.abs(value - this._readingReference(action)) <= window;
 	}
 
 	private _validReadings(value: unknown): boolean {

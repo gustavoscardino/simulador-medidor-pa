@@ -87,6 +87,8 @@ export interface Attempt {
 	event: InteractionEvent;
 	accepted: boolean;
 	feedback: string;
+	/** A pressure reading that was recorded but lies outside the tolerance around the case reference. */
+	inaccurate?: boolean;
 }
 
 export type CommunicationTiming = "ideal" | "late" | "early" | "omitted";
