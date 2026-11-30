@@ -70,6 +70,9 @@ const palpatoryPressureActions = ["pulse-disappeared", "slow-deflation-performed
 /** Highest pressure the gauge shows; the palpatory inflation stops there. */
 const maxGaugePressure = 300;
 
+/** Radial pulse cue on the pressure board, left of the gauge (texture pixels, 768 × 512). */
+const boardPulse = { x: 128, y: 180, labelY: 272 };
+
 /** Meshes of rigged_stethoscope.glb, named by the loader as "<prefix>_<node>". */
 const stethoscopeParts = {
 	bell: ["stethoscope_Object_7"],
@@ -182,6 +185,10 @@ export class InteractionManager {
 	private _touchRingDrawn = -1;
 	/** Radial pulse felt during the palpatory estimate, beating on the wrist. */
 	private _pulseIndicator: Mesh | null = null;
+	/** The radial pulse is felt (cuff below the systolic) during the palpatory estimate. */
+	private _pulsePalpable = false;
+	/** The board shows the radial pulse cue (palpatory estimate). */
+	private _xrPressureBoardPulse = false;
 	/** The learner has soaked cotton in 70% alcohol for the stethoscope (item 2). */
 	private _cottonReady = false;
 	private _proximityMeshes: Mesh[] = [];
@@ -436,7 +443,8 @@ export class InteractionManager {
 		this._touchRing = ring;
 		this._touchRingTexture = texture;
 
-		const pulse = CreateTorus("radial-pulse-indicator", { diameter: 0.045, thickness: 0.006, tessellation: 32 }, this._scene);
+		// Board-local size: the board is scaled 0.7, so this ring is about 4 cm across.
+		const pulse = CreateTorus("radial-pulse-indicator", { diameter: 0.058, thickness: 0.009, tessellation: 32 }, this._scene);
 		const pulseMaterial = new StandardMaterial("radial-pulse-indicator-material", this._scene);
 		pulseMaterial.diffuseColor = Color3.FromHexString("#ff5b55");
 		pulseMaterial.emissiveColor = Color3.FromHexString("#c62828");
@@ -570,19 +578,35 @@ export class InteractionManager {
 		}
 	}
 
-	/** The radial pulse beats on the wrist while the cuff is below the systolic pressure. */
+	/**
+	 * The radial pulse, shown on the pressure board next to the gauge so the learner
+	 * reads both together. Throughout the palpatory estimate the ring stays in place:
+	 * it beats in red while the cuff is below the systolic and turns grey and still when the pulse is gone.
+	 */
 	private _updatePulseIndicator(): void {
 		const indicator = this._pulseIndicator;
-		if (!indicator) return;
+		const board = this._xrPressureBoardRoot;
+		if (!indicator || !board) return;
 		const snapshot = this._app.getSimulationSnapshot();
 		const action = this._app.getCurrentSimulationAction();
-		const wrist = snapshot && this._scene.getMeshByName(`patient-wrist-${snapshot.config.arm}`);
-		const feeling = Boolean(snapshot && wrist && snapshot.currentStepId === "estimate-systolic"
+		const feeling = Boolean(snapshot && snapshot.currentStepId === "estimate-systolic"
 			&& action && palpatoryPressureActions.includes(action.type) && action.type !== "estimation-air-released");
-		const palpable = feeling && snapshot!.instruments.cuffPressure < snapshot!.config.pressure.systolic;
-		indicator.setEnabled(palpable);
-		if (!palpable || !wrist) return;
-		indicator.position.copyFrom(wrist.getAbsolutePosition()).addInPlace(new Vector3(0, 0.035, 0));
+		this._pulsePalpable = feeling && snapshot!.instruments.cuffPressure < snapshot!.config.pressure.systolic;
+		indicator.setEnabled(feeling && board.isEnabled());
+		if (!feeling) return;
+		if (indicator.parent !== board) {
+			indicator.parent = board;
+			indicator.position.set((boardPulse.x / 768 - 0.5) * 0.54, 0.18 - (boardPulse.y / 512) * 0.36, -0.02);
+			// The torus lies flat; stand it up facing the board's readable side.
+			indicator.rotation.set(Math.PI / 2, 0, 0);
+		}
+		const material = indicator.material as StandardMaterial;
+		if (!this._pulsePalpable) {
+			indicator.scaling.setAll(1);
+			material.emissiveColor.copyFrom(Color3.FromHexString("#546e7a"));
+			return;
+		}
+		material.emissiveColor.copyFrom(Color3.FromHexString("#ff3b30"));
 		const phase = (performance.now() % (60_000 / 72)) / (60_000 / 72);
 		indicator.scaling.setAll(1 + 0.45 * Math.exp(-phase * 7));
 	}
@@ -999,6 +1023,19 @@ export class InteractionManager {
 		ctx.textAlign = "center";
 		ctx.font = "bold 30px 'Segoe UI', Arial, sans-serif";
 		ctx.fillText("PRESSÃO NO MANGUITO", 384, 58);
+		if (this._xrPressureBoardPulse) {
+			// The 3D ring beats in front of this spot; the label names it.
+			ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
+			ctx.lineWidth = 3;
+			ctx.beginPath();
+			ctx.arc(boardPulse.x, boardPulse.y, 52, 0, Math.PI * 2);
+			ctx.stroke();
+			ctx.fillStyle = "#ffffff";
+			ctx.font = "bold 22px 'Segoe UI', Arial, sans-serif";
+			ctx.fillText("PULSO", boardPulse.x, boardPulse.labelY);
+			ctx.fillText("RADIAL", boardPulse.x, boardPulse.labelY + 26);
+			ctx.font = "bold 30px 'Segoe UI', Arial, sans-serif";
+		}
 		const cx = 384, cy = 252, radius = 150;
 		ctx.strokeStyle = "#c8d8dc";
 		ctx.lineWidth = 5;
@@ -2209,6 +2246,8 @@ export class InteractionManager {
 			if (auscultating) boardControls.push({ label: "👂 Confirmar ausculta", logicalTarget: "note-auscultation" });
 		}
 		this._xrPressureBoardControls = boardControls;
+		this._xrPressureBoardPulse = step.id === "estimate-systolic" && palpatoryPressureActions.includes(action.type)
+			&& action.type !== "estimation-air-released";
 		this._positionXrPressureBoard();
 		this._renderXrPressureBoard(pressureNow);
 

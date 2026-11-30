@@ -174,15 +174,17 @@ try {
 		manager._useInstrumentControl("instrument-valve");
 		const deflating = testApp.isPressureDeflationActive();
 		manager._updatePulseIndicator();
-		const absentAbove = !manager._pulseIndicator.isEnabled();
+		// The pulse cue sits on the pressure board, next to the gauge, and stays visible while it is absent.
+		const onBoard = manager._pulseIndicator.parent === scene.getTransformNodeByName("xr-pressure-board-root") && manager._pulseIndicator.isEnabled();
+		const absentAbove = !manager._pulsePalpable;
 		// Deflate at 2 mmHg/s to just below Bruno's 158 mmHg.
 		testApp.advanceSimulatedTime(22000);
 		testApp._simulation.advancePressure(testApp.getSimulatedTime());
 		manager._updatePulseIndicator();
-		const back = manager._pulseIndicator.isEnabled();
+		const back = manager._pulsePalpable;
 		const recorded = manager._noteReading();
-		return { deflating, absentAbove, back, recorded, estimate: testApp.getSimulationSnapshot().observations["estimate-systolic:pulse-reappearance-recorded"] };
-	}), { deflating: true, absentAbove: true, back: true, recorded: true, estimate: 156 });
+		return { deflating, onBoard, absentAbove, back, recorded, estimate: testApp.getSimulationSnapshot().observations["estimate-systolic:pulse-reappearance-recorded"] };
+	}), { deflating: true, onBoard: true, absentAbove: true, back: true, recorded: true, estimate: 156 });
 
 	// --- Tutorial: fingertip holds at the wrist and the cubital fossa.
 	await run(() => testApp.resetSession("tutorial"));

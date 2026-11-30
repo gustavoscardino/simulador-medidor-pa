@@ -379,6 +379,14 @@ Ten follow-ups from the interaction review, on branch `feat/interacoes-objetos-p
 
 **Validation:** `npm test` (69; the four "Ana's pressure" tests now expect a flagged reading, and a new test records wrong systolic and diastolic values, checks a value above 300 is still rejected, the confirmation relative to the recorded diastolic, and the debrief flags and score). Type check and build pass. Browser checks `interactions`, `supplies`, `instrument` and `hand-instruments` pass; `supplies` now applies a simulated-time jump to the gauge before recording, as the render loop does. A tutorial walk in the browser recorded 140 mmHg for a 118 mmHg systolic, advanced to the next action and showed the warning. **Clinical review (V12):** whether an out-of-tolerance reading should cost the same as a rejected action, and the tolerances themselves.
 
+## Radial pulse cue on the pressure board (2026-11-30) — implemented; headset review pending
+
+**Requested:** show the pulse ring closer to the board where pressures are recorded.
+
+**Implementation:** during the palpatory estimate the ring no longer sits on the right wrist, across the patient from the board. It is now part of the pressure board, left of the gauge, labelled "PULSO RADIAL", so the learner reads the pulse and the pressure together. It stays visible for the whole estimate: it beats in red at 72 bpm while the cuff is below the systolic, and turns grey and still when the pulse is gone. Code: `InteractionManager._updatePulseIndicator`, `boardPulse`.
+
+**Validation:** `tests/interactions.browser.mjs` checks the ring is a child of the board, visible, and switches between palpable and absent around the systolic. Screenshots of both states (Ana, 60 and 130 mmHg) were inspected in Chromium 157 headless/SwiftShader. Not validated on a headset.
+
 ## Email/PDF task status crosswalk (2026-11-30)
 
 This is the current status list for the pending tasks. The November 26 email list renumbered several items from the November 23 `Project_backlog.pdf`; the PDF IDs are included below so the records can be matched. “Implemented” means the code path exists and has the listed evidence; it does not imply headset acceptance or clinical approval.
