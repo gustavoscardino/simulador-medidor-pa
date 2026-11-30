@@ -56,7 +56,8 @@ try {
 	await evaluate("import('/src/main.ts').then(module => { window.testApp = module.app; })");
 	assert.equal(await evaluate("testApp.getSimulationSnapshot()"), null);
 	assert.equal(await evaluate("document.documentElement.lang"), "pt-BR");
-	assert.equal(await evaluate("document.querySelector('#patient-select').options.length"), 5);
+	assert.equal(await evaluate("document.querySelector('#patient-select').options.length"), 6);
+	assert.equal(await evaluate("document.querySelector('#patient-select').value"), "__random__");
 	await screenshot("/tmp/projeto-xr-menu-desktop.png");
 	await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
 	assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
@@ -67,6 +68,50 @@ try {
 	assert.equal(await evaluate("testApp.getSimulationSnapshot().config.patient.name"), "Bruno");
 	assert.equal(await evaluate("document.activeElement.id"), "session-title");
 	assert.equal(await evaluate("testApp._scene.metadata.clinicalRoom.units"), "meters");
+	const hygieneArrow = await evaluate(`(() => {
+		const manager = testApp.getInteractionManager();
+		const node = testApp._scene.getTransformNodeByName('sanitizer-root');
+		const bounds = node.getHierarchyBoundingVectors(true);
+		const target = manager._resolveTargetPosition('hygiene-station');
+		return { target: target.asArray(), center: [(bounds.min.x + bounds.max.x) / 2, (bounds.min.z + bounds.max.z) / 2], top: bounds.max.y };
+	})()`);
+	assert.ok(Math.hypot(hygieneArrow.target[0] - hygieneArrow.center[0], hygieneArrow.target[2] - hygieneArrow.center[1]) < 0.20,
+		"Hygiene arrow should sit beside the dispenser within easy visual association");
+	assert.ok(hygieneArrow.target[1] > hygieneArrow.top, "Hygiene arrow tip must clear the sanitizer mesh");
+	assert.equal(await evaluate("testApp._scene.getTransformNodeByName('target-indicator-arrow-root').isEnabled()"), true,
+		"Guided preparation steps must display their target arrow");
+	assert.ok(await evaluate(`(() => {
+		const arrow = testApp._scene.getTransformNodeByName('target-indicator-arrow-root');
+		const target = testApp.getInteractionManager()._targetLerpPosition;
+		return Math.hypot(arrow.position.x - target.x, arrow.position.z - target.z) < 0.01 && Math.abs(arrow.position.y - target.y) < 0.05;
+	})()`), "Preparation arrow must snap to the current target instead of pointing between stations");
+	await evaluate("testApp.moveToStation('hygiene')");
+	await new Promise(resolve => setTimeout(resolve, 400));
+	await screenshot("/tmp/preparation-arrow-hygiene.png");
+	await evaluate(`(() => { const manager = testApp.getInteractionManager(); manager.executeActiveActionFromScene(); manager.executeActiveActionFromScene(); manager.executeActiveActionFromScene(); })()`);
+	assert.equal(await evaluate("testApp.getSimulationSnapshot().currentStepId"), "prepare-materials");
+	const trayArrow = await evaluate(`(() => {
+		const tray = testApp._scene.getMeshByName('tray');
+		const bounds = tray.getBoundingInfo().boundingBox;
+		const target = testApp.getInteractionManager()._resolveTargetPosition('tray');
+		return { target: target.asArray(), center: [(bounds.minimumWorld.x + bounds.maximumWorld.x) / 2, (bounds.minimumWorld.z + bounds.maximumWorld.z) / 2], top: bounds.maximumWorld.y };
+	})()`);
+	assert.ok(Math.abs(trayArrow.target[0] - trayArrow.center[0]) < 0.001 && Math.abs(trayArrow.target[2] - trayArrow.center[1]) < 0.001);
+	assert.ok(trayArrow.target[1] > trayArrow.top, "Materials arrow tip must clear the tray surface");
+	await evaluate("testApp.moveToStation('mesa')");
+	await new Promise(resolve => setTimeout(resolve, 400));
+	await screenshot("/tmp/preparation-arrow-materials.png");
+	const recordArrow = await evaluate(`(() => {
+		const clip = testApp._scene.getMeshByName('Clipboard_blinn1_0');
+		const bounds = clip.getBoundingInfo().boundingBox;
+		const target = testApp.getInteractionManager()._resolveTargetPosition('record');
+		return { target: target.asArray(), center: [(bounds.minimumWorld.x + bounds.maximumWorld.x) / 2, (bounds.minimumWorld.z + bounds.maximumWorld.z) / 2], top: bounds.maximumWorld.y };
+	})()`);
+	assert.ok(Math.abs(recordArrow.target[0] - recordArrow.center[0]) < 0.001 && Math.abs(recordArrow.target[2] - recordArrow.center[1]) < 0.001);
+	assert.ok(recordArrow.target[1] > recordArrow.top, "Documentation arrow tip must clear the clipboard mesh");
+	await evaluate("document.querySelector('#restart-button').click()");
+	await waitFor("!document.querySelector('#restart-button').disabled");
+	assert.equal(await evaluate("testApp.getSimulationSnapshot().currentStepId"), "initial-hand-hygiene");
 	assert.equal(await evaluate("!!testApp._scene.getMeshByName('patient-forearm-esquerdo') && !!testApp._scene.getMeshByName('patient-forearm-direito')"), true);
 	assert.equal(await evaluate("!!testApp._scene.getTransformNodeByName('patient-root')"), true);
 	assert.ok(await evaluate("testApp._scene.getMeshByName('patient_Object_2')?.getTotalVertices() > 0"));

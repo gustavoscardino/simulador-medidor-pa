@@ -315,3 +315,48 @@ Alcohol orientation: final production build passes and contains the accepted lea
 **Chestpiece on the cubital fossa (B5/plan 6):** `src/scene/ChestpieceVisual.ts`. When the chestpiece placement is accepted, a chrome chestpiece rests on the skin 4.5 cm below the fitted cuff's lower edge (measured from the cuff, because the forearm anchors are only approximate; a downward ray finds the skin) with a tube that follows the learner's chest. It stays through inflation, deflation and listening and is hidden when the remaining air is released (or the three values are recorded in the persistent-sounds branch). It is not pickable, has no collisions and is disposed with the interaction manager, so restart and mode reset remove it.
 
 **Validation:** `tests/supplies.browser.mjs` (new): the props exist, are on the tray and carry the right targets; alcohol is rejected at the hygiene step and accepted for both disinfection actions; the tape is not pickable; the chestpiece is absent before placement, sits 8–16 cm from the cuff centre and on the skin, stays through auscultation, leaves afterwards, and a reset removes it, with no page exceptions. All other browser checks, the 63 Node tests, type check and the dialogue check still pass. Close-ups were inspected in Chromium 157 headless/SwiftShader (Windows). Not validated on a physical headset: readability of the new slate at distance, reach to the alcohol and cotton, and how the chestpiece tube looks while the learner moves.
+
+## M09. Skip the current spoken line — implemented; headset validation pending
+
+**Expected:** Provide an explicit way to advance past a spoken line during the automatic patient conversation, with a clear visual cue when the learner skips it.
+
+**Implementation:** Added “Pular fala” to the tutorial dialogue HUD and a matching pick target on the XR slate. Skipping stops the current bundled recording or browser speech and advances to the next line; it does not mark a multi-line topic complete until its remaining lines finish. The slate and HUD show “Fala pulada · seguindo a conversa”, and the control is disabled until the next line begins to prevent rapid repeated skips.
+
+**XR guidance:** Tutorial selection uses a short hand pinch with the pointer ray on the slate control. The 3-second pinch is reserved for teleporting. The skip control now has a visible green fill and border that match its pick target bounds on the XR slate.
+
+**Validation:** `npx tsc --noEmit` and `npm run build` pass. Interactive desktop and physical-headset acceptance, including the XR target position and clear skip cue, remains pending.
+
+**Skip-timeout correction:** A learner reported that after skipping the final line of the opening conversation, the 1.8-second cue cleanup redrew the dialogue prompt over the next physical task. The timeout now refreshes dialogue only while a spoken step is still active; otherwise it refreshes the current guidance. Added a browser regression that skips the final line and checks the hand-hygiene task remains visible after the cue timeout. Validation: TypeScript and the dialogue browser check pass in headless Chromium with SwiftShader. The browser fixture now explicitly chooses Ana, preserving its expected dialogue after M03 made random selection the menu default. Physical-headset validation remains pending.
+
+## M03. Random patient selection by default — implemented
+
+The start menu now defaults to “Sortear paciente (padrão)” and selects uniformly from the five available fictional cases when a new session starts. Named patient options remain available for repeatable test scenarios. The active patient's name is retained for the session bar and restart flow, so restarting does not silently choose a different case.
+
+**Validation:** Updated the menu browser check for the new default option while preserving its named-case selection path. `npx tsc --noEmit` and `npm run build` pass; the browser check and random distribution have not been exercised interactively in this pass.
+
+## M10. Preparation checkpoint arrows — implemented; XR validation pending
+
+Hygiene, tray/material, and record/documentation arrows now use each visible target's world bounds instead of model pivots. New checkpoint targets snap into place immediately so the arrow does not spend its first frames pointing between stations. The arrow is scaled to stay compact at the close tabletop working distance. The hygiene arrow is placed beside the dispenser from the learner's view so it remains visible without covering the pump.
+
+**Validation:** Extended `tests/menu.browser.mjs` to verify the hygiene, tray, and clipboard target coordinates clear their visible bounds and that the initial arrow points at the current checkpoint. Desktop Chromium/SwiftShader walkthrough passed; inspected `/tmp/preparation-arrow-hygiene.png` and `/tmp/preparation-arrow-materials.png`. Documentation target bounds are checked, but a separate documentation-step screenshot and all physical-headset views remain pending.
+
+## Email/PDF task status crosswalk (2026-11-30)
+
+This is the current status list for the pending tasks. The November 26 email list renumbered several items from the November 23 `Project_backlog.pdf`; the PDF IDs are included below so the records can be matched. “Implemented” means the code path exists and has the listed evidence; it does not imply headset acceptance or clinical approval.
+
+| Current email ID (Nov. 26) | PDF ID (Nov. 23) | Current status |
+| --- | --- | --- |
+| M01 — Korotkoff sounds | M01 | **Partial; clinical/audio acceptance pending.** Pressure-driven synthesized phases are implemented; browser playback and phase II/III distinction were confirmed. Beat rate is currently fixed at 72 bpm, not configured per patient; full phase/branch walkthrough, specialist review of sound behavior, and headset audibility remain open. |
+| M02 — Patient speech | M02 | **Implemented; voice acceptance pending.** Bundled Portuguese recordings, browser-speech fallback, and subtitle fallback exist. Human voice-quality and headset review remain open. |
+| M03 — Random patient by default | M09 | **Implemented.** Random is the start-menu default; named cases remain selectable for repeat runs. The user confirmed random selection works; menu browser coverage checks the default and named-case path. |
+| M04 — Dialogue panel size/position | M04 | **Implemented; headset acceptance pending.** The dialogue slate was resized/restyled and follows the learner during tutorial speech. Readability, comfort, and target clearance still need headset review. |
+| M05 — Cuff fit/connections/reset | M05 | **Implemented; headset acceptance pending.** The fitted cuff and hoses are visible; removal and reset are covered by desktop browser regressions. Physical fit, hose appearance, and headset reset behavior remain to review. |
+| M06 — Object interactions | M06 | **Partially implemented; headset acceptance pending.** Stethoscope, chestpiece, bulb/valve, cuff, and supply interactions have visible or stateful behavior with desktop regressions. Full reach, gesture accuracy, and reset review on XR remain open. |
+| M07 — Manometer placement | M07 | **Desktop placement implemented; headset acceptance pending.** The gauge/readout were repositioned and inspected in desktop screenshots. Physical visibility, reach, and obstruction checks remain open. |
+| V08 — Inflation/deflation timing | V01 | **Technical values implemented; clinical decision pending.** The simulation uses +10 mmHg inflation actions and 2 mmHg/s deflation, with engine timing checks. Per the user's clarification, specialists must decide whether those timings are adequate in practice. |
+| M09 — Skip spoken line | M08 | **Implemented; headset acceptance pending.** Desktop/browser regression covers skipping the final opening line and retaining the next task after the cue timeout. XR target acquisition remains to review. |
+| M10 — Preparation arrows | M03 | **Desktop implementation validated; XR acceptance pending.** Hygiene, materials, and documentation targets use visible bounds and immediate target placement. Desktop hygiene/material screenshots and target checks pass; a documentation-step screenshot and headset views remain open. |
+| V11 — Hand gestures | V02 | **Partially validated.** Whole-hand grab/release and ray selection are implemented; a prior headset report said whole-hand grabbing worked. Full gesture coverage, accidental activation, both hands, and device/browser details remain to record. |
+| V12 — Clinical content review | V03 | **Pending specialist review.** No clinical signoff is recorded for the procedure, timing adequacy, measurement criteria, or patient cases. |
+
+The email text file remains a working copy, not the canonical status record. Keep this crosswalk and the item-specific evidence above synchronized when statuses change.

@@ -3,6 +3,8 @@ import type { GuidanceMode, ScenarioConfig } from "../simulation/types.js";
 import { labels } from "./labels.js";
 import type { StationId } from "../scene/clinicalLayout.js";
 
+const RANDOM_PATIENT = "__random__";
+
 export interface MenuActions {
 	start(config: ScenarioConfig, mode: GuidanceMode): Promise<void>;
 	restart(): Promise<void>;
@@ -16,6 +18,7 @@ export class StartMenu {
 	private _actions: MenuActions;
 	private _busy = false;
 	private _sessionActive = false;
+	private _activePatientName: string | null = null;
 	private _events = new AbortController();
 
 	public constructor(root: HTMLElement, canvas: HTMLCanvasElement, actions: MenuActions) {
@@ -64,7 +67,9 @@ export class StartMenu {
 			<p id="menu-status" class="menu-status" role="status" aria-live="polite" aria-atomic="true"></p>
 		`;
 		const select = this._element<HTMLSelectElement>("#patient-select");
+		select.add(new Option(labels.randomPatient, RANDOM_PATIENT));
 		for (const patient of patientCases) select.add(new Option(patient.config.patient.name, patient.id));
+		select.value = RANDOM_PATIENT;
 		const options = { signal: this._events.signal };
 		this._element("#start-button").addEventListener("click", () => void this._start(false), options);
 		this._element("#restart-button").addEventListener("click", () => void this._start(true), options);
@@ -72,6 +77,7 @@ export class StartMenu {
 			if (this._busy) return;
 			this._actions.back();
 			this._sessionActive = false;
+			this._activePatientName = null;
 			this._showSession(false);
 			this._element("#menu-status").textContent = "";
 			this._element("#start-button").focus();
@@ -118,10 +124,16 @@ export class StartMenu {
 		this._root.setAttribute("aria-busy", "true");
 		this._toggleControls(true);
 		try {
-			const selected = patientCases.find(patient => patient.id === this._element<HTMLSelectElement>("#patient-select").value)!;
+			const selectedId = this._element<HTMLSelectElement>("#patient-select").value;
+			const selected = restart && this._sessionActive
+				? patientCases.find(patient => patient.config.patient.name === this._activePatientName)!
+				: selectedId === RANDOM_PATIENT
+					? patientCases[Math.floor(Math.random() * patientCases.length)]
+					: patientCases.find(patient => patient.id === selectedId)!;
 			const mode = this._element<HTMLSelectElement>("#mode-select").value as GuidanceMode;
 			if (restart && this._sessionActive) await this._actions.restart();
 			else await this._actions.start(selected.config, mode);
+			this._activePatientName = selected.config.patient.name;
 			this._sessionActive = true;
 			this.showActiveSession(selected.config.patient.name, mode);
 			this._showSession(true);

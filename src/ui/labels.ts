@@ -7,7 +7,8 @@ export const labels = {
 	scenario: "Método auscultatório",
 	scenarioDescription: "Medição com manguito, estetoscópio e paciente sentado.",
 	patientLabel: "Paciente da sessão",
-	patientHint: "Casos fictícios para praticar diferentes situações de medição.",
+	patientHint: "Por padrão, sorteia um caso fictício. Você pode escolher um paciente para repetir um caso específico.",
+	randomPatient: "Sortear paciente (padrão)",
 	modeLabel: "Modo de orientação",
 	modes: {
 		tutorial: "Com orientação (tutorial)",

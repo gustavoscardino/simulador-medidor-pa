@@ -7,6 +7,7 @@ const files = import.meta.glob("../../assets/Audio/dialogue/*.wav", {
 /** Bundled recordings only: uses the same Web Audio platform as clinical sounds. */
 export class DialogueAudio {
 	private _stop: (() => void) | null = null;
+	private _skipCurrent: (() => void) | null = null;
 	private _disposed = false;
 	private _context: AudioContext | null = null;
 	private _clips = new Map(manifest.clips.map(clip => [`${clip.profile}:${clip.text}`,
@@ -47,10 +48,13 @@ export class DialogueAudio {
 					source.disconnect();
 				}
 				if (this._stop === stop) this._stop = null;
+				if (this._skipCurrent === skip) this._skipCurrent = null;
 				resolve(played);
 			};
 			const stop = () => finish(false);
+			const skip = () => finish(true);
 			this._stop = stop;
+			this._skipCurrent = skip;
 			timer = setTimeout(stop, 20000);
 			void (async () => {
 				try {
@@ -85,6 +89,11 @@ export class DialogueAudio {
 				} catch { stop(); }
 			})();
 		});
+	}
+
+	/** Finish the current recording as intentionally skipped, without triggering fallback speech. */
+	public skip(): void {
+		this._skipCurrent?.();
 	}
 
 	public dispose(): void {

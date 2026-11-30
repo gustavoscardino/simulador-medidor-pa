@@ -91,6 +91,7 @@ export class InteractionManager {
 	private _cuffHoses: TransformNode | null = null;
 	private _handInstruments: HandInstruments | null = null;
 	private _xrDialogueTargets: Mesh[] = [];
+	private _xrDialogueSkipTarget: Mesh | null = null;
 	private _dialogueTriggerRoot: TransformNode | null = null;
 	private _dialogueTriggerMesh: Mesh | null = null;
 	private _guidanceCard: HTMLElement | null = null;
@@ -99,6 +100,9 @@ export class InteractionManager {
 	private _spokenSubtitle = "";
 	/** Line spoken just before the current one, shown dimmed above it on the dialogue slate. */
 	private _previousSpokenLine = "";
+	private _spokenSkipNotice = "";
+	private _spokenSkipPending = false;
+	private _spokenSkipNoticeTimeout: ReturnType<typeof setTimeout> | null = null;
 	private _speechTimer: ReturnType<typeof setTimeout> | null = null;
 	private _speechUtterance: SpeechSynthesisUtterance | null = null;
 	private _cancelSpeech: (() => void) | null = null;
@@ -636,6 +640,16 @@ export class InteractionManager {
 		closeTarget.isPickable = true;
 		closeTarget.metadata = { logicalTarget: "dialogue-close" };
 		this._xrDialogueTargets.push(closeTarget);
+
+		const skipTarget = CreatePlane("xr-dialogue-skip-target", { width: 0.20, height: 0.045 }, this._scene);
+		skipTarget.parent = slateRoot;
+		skipTarget.position.set(0.345 * 0.7, -0.225 * 0.7, -0.003);
+		skipTarget.scaling.setAll(0.7);
+		skipTarget.material = targetMaterial;
+		skipTarget.isPickable = true;
+		skipTarget.metadata = { logicalTarget: "spoken-dialogue-skip" };
+		this._xrDialogueSkipTarget = skipTarget;
+		this._xrDialogueTargets.push(skipTarget);
 	}
 
 	private _initDialogueTrigger(): void {
@@ -716,6 +730,11 @@ export class InteractionManager {
 			this.closeDialogueModal();
 			return true;
 		}
+		if (logicalTarget === "spoken-dialogue-skip") {
+			if (!this._isSpokenStep() || !this._speaking) return false;
+			this._skipSpokenLine();
+			return true;
+		}
 		if (logicalTarget === "confirm-action") {
 			if (!this._getConfirmationLabel(this._app.getCurrentSimulationAction()?.type)) return false;
 			return this.executeActiveActionFromScene();
@@ -790,6 +809,16 @@ export class InteractionManager {
 	}
 
 	private _resolveTargetPosition(targetKey: string, actionType?: string): Vector3 {
+		const aboveVisibleBounds = (node: TransformNode, clearance: number): Vector3 => {
+			node.computeWorldMatrix(true);
+			const bounds = node.getHierarchyBoundingVectors(true);
+			return new Vector3(
+				(bounds.min.x + bounds.max.x) / 2,
+				bounds.max.y + clearance,
+				(bounds.min.z + bounds.max.z) / 2,
+			);
+		};
+
 		if (actionType === "cubital-artery-palpated" || actionType === "chestpiece-placed") {
 			const armSide = this._app.getSimulationSnapshot()?.config.arm ?? "direito";
 			const arm = this._scene.getMeshByName(`patient-forearm-${armSide}`);
@@ -804,9 +833,19 @@ export class InteractionManager {
 		switch (targetKey) {
 			case "hygiene-station": {
 				const sanitizer = this._scene.getTransformNodeByName("sanitizer-root");
-				if (sanitizer) return sanitizer.position.clone().addInPlace(new Vector3(0, 0.20, 0));
+				if (sanitizer) {
+					const target = aboveVisibleBounds(sanitizer, 0.06);
+					const camera = this._scene.activeCamera;
+					if (camera) {
+						const viewRight = camera.getDirection(Vector3.Right());
+						viewRight.y = 0;
+						if (viewRight.lengthSquared() > 0.001) target.addInPlace(viewRight.normalize().scale(0.18));
+					}
+					target.y -= 0.04;
+					return target;
+				}
 				const soap = this._scene.getMeshByName("Soap_blinn1_0");
-				if (soap) return soap.getAbsolutePosition().clone().addInPlace(new Vector3(0, 0.25, 0));
+				if (soap) return aboveVisibleBounds(soap, 0.06);
 				break;
 			}
 			case "stethoscope": {
@@ -816,7 +855,7 @@ export class InteractionManager {
 			}
 			case "tray": {
 				const tray = this._scene.getMeshByName("tray");
-				if (tray) return tray.getAbsolutePosition().clone().addInPlace(new Vector3(0, 0.15, 0));
+				if (tray) return aboveVisibleBounds(tray, 0.14);
 				break;
 			}
 			case "patient": {
@@ -863,7 +902,7 @@ export class InteractionManager {
 			}
 			case "record": {
 				const clip = this._scene.getMeshByName("Clipboard_blinn1_0");
-				if (clip) return clip.getAbsolutePosition().clone().addInPlace(new Vector3(0, 0.22, 0));
+				if (clip) return aboveVisibleBounds(clip, 0.14);
 				break;
 			}
 		}
@@ -1116,8 +1155,24 @@ export class InteractionManager {
 		const text = this._spokenSubtitle || "Vá à frente do paciente para iniciar a conversa automaticamente.";
 		this._guidanceCard.innerHTML = '<h3>Modo de diálogo</h3><p aria-live="polite"></p><small>Áudio em português • legendas automáticas</small>';
 		this._guidanceCard.querySelector("p")!.textContent = text;
+		if (this._spokenSkipNotice) {
+			const notice = document.createElement("small");
+			notice.textContent = this._spokenSkipNotice;
+			notice.setAttribute("role", "status");
+			this._guidanceCard.appendChild(notice);
+		}
+		if (this._speaking) {
+			const skipButton = document.createElement("button");
+			skipButton.type = "button";
+			skipButton.className = "button secondary";
+			skipButton.textContent = "Pular fala";
+			skipButton.setAttribute("aria-label", "Pular fala atual e continuar a conversa");
+			skipButton.addEventListener("click", () => this._skipSpokenLine());
+			if (!this._spokenSkipPending) this._guidanceCard.appendChild(skipButton);
+		}
 		this._arrowRoot?.setEnabled(false);
 		this._xrDialogueTargets.forEach(target => target.setEnabled(false));
+		this._xrDialogueSkipTarget?.setEnabled(this._speaking && !this._spokenSkipPending);
 		this._xrPressureBoardRoot?.setEnabled(false);
 		this._renderXrSlate(0, "Modo de diálogo", text, "Paciente", "Paciente", null);
 		if (this._xrSlateTexture) {
@@ -1284,6 +1339,25 @@ export class InteractionManager {
 		ctx.fillStyle = "#8fb8aa";
 		ctx.font = `22px ${font}`;
 		ctx.fillText(hasLine ? "Áudio em português · acompanhe as legendas" : "A conversa começa automaticamente", 40, 492);
+		if (this._speaking && !this._spokenSkipPending) {
+			ctx.fillStyle = "rgba(47, 125, 102, 0.96)";
+			ctx.strokeStyle = "#bcebd9";
+			ctx.lineWidth = 3;
+			ctx.beginPath();
+			ctx.roundRect(776, 463, 216, 46, 14);
+			ctx.fill();
+			ctx.stroke();
+			ctx.fillStyle = "#ffffff";
+			ctx.font = `bold 20px ${font}`;
+			ctx.textAlign = "right";
+			ctx.fillText("PULAR FALA  ›", 978, 492);
+			ctx.textAlign = "left";
+		}
+		if (this._spokenSkipNotice) {
+			ctx.fillStyle = "#ffd166";
+			ctx.font = `bold 18px ${font}`;
+			ctx.fillText(this._spokenSkipNotice, 40, 438);
+		}
 	}
 
 	private _updateSpokenDialogue(): void {
@@ -1326,9 +1400,27 @@ export class InteractionManager {
 
 	/** Shows a new spoken line, keeping the one it replaces as context on the slate. */
 	private _showSpokenLine(text: string): void {
+		this._spokenSkipPending = false;
 		const shown = this._spokenSubtitle.replace(/ \(Áudio indisponível; acompanhe a legenda\.\)$/, "");
 		if (shown && shown !== text) this._previousSpokenLine = shown;
 		this._spokenSubtitle = text;
+	}
+
+	private _skipSpokenLine(): void {
+		if (!this._speaking || this._spokenSkipPending) return;
+		this._spokenSkipPending = true;
+		this._spokenSkipNotice = "Fala pulada · seguindo a conversa";
+		if (this._spokenSkipNoticeTimeout) clearTimeout(this._spokenSkipNoticeTimeout);
+		this._spokenSkipNoticeTimeout = setTimeout(() => {
+			this._spokenSkipNotice = "";
+			this._spokenSkipNoticeTimeout = null;
+			if (this._isSpokenStep() && this._speaking) this._renderSpokenDialogue();
+			else this._updateGuidance();
+		}, 1800);
+		this._dialogueAudio.skip();
+		if (this._speechUtterance) window.speechSynthesis?.cancel();
+		this._cancelSpeech?.();
+		this._renderSpokenDialogue();
 	}
 
 	private _speak(text: string, useRecording = true): Promise<void> {
@@ -1501,8 +1593,14 @@ export class InteractionManager {
 			confirmationLabel && target.label === "Ausculta" ? "patient-arm" : action.target,
 			action.type
 		);
+		const targetChanged = Vector3.DistanceSquared(this._targetLerpPosition, targetPos) > 0.0025;
 		this._targetLerpPosition.copyFrom(targetPos);
+		// Don't leave the cue pointing between stations while it eases across the
+		// room; a new checkpoint should identify its target immediately.
+		if (targetChanged) this._arrowRoot?.position.copyFrom(targetPos);
 		const guided = !this._isEvaluationMode();
+		const compactCheckpoint = ["hygiene-station", "tray", "record"].includes(action.target);
+		this._arrowRoot?.scaling.setAll(compactCheckpoint ? 0.25 : 1);
 		this._arrowRoot?.setEnabled(guided && !isInflationStep);
 
 		const progressPercent = this._getProgressPercent(snapshot);
@@ -2062,6 +2160,7 @@ export class InteractionManager {
 
 	public dispose(): void {
 		this._disposed = true;
+		if (this._spokenSkipNoticeTimeout) clearTimeout(this._spokenSkipNoticeTimeout);
 		this._dialogueAudio.dispose();
 		const hadSpeech = this._speechUtterance !== null;
 		this._cancelSpeech?.();

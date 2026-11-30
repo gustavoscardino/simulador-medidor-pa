@@ -53,6 +53,7 @@ try {
 	await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
 	await send("Page.navigate", { url: appUrl });
 	await waitFor("!!document.querySelector('#start-button')");
+	await evaluate("document.querySelector('#patient-select').value = 'ana-standard'");
 	await run(async () => { window.testApp = (await import(document.querySelector('script[src*="/src/main.ts"]').src)).app; });
 	const start = await evaluate("(() => { const r = document.querySelector('#start-button').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()");
 	await send("Input.dispatchMouseEvent", { type: "mousePressed", ...start, button: "left", clickCount: 1 });
@@ -178,9 +179,18 @@ try {
 	const conversationDone = 'testApp.getSimulationSnapshot().currentStepId === "hand-hygiene-before-measurement"';
 	while (!await evaluate(conversationDone)) {
 		await waitFor(`pendingSpeech.length === 1 || ${conversationDone}`);
-		await run(() => pendingSpeech.shift()?.onend?.());
+		if (await evaluate('testApp.getSimulationSnapshot().currentStepId === "explain-and-rest" && spokenLines.length === 7')) {
+			await evaluate('document.querySelector("#step-guidance-hud button[aria-label=\\"Pular fala atual e continuar a conversa\\"]").click()');
+		} else {
+			await run(() => pendingSpeech.shift()?.onend?.());
+		}
 	}
 	await waitFor('testApp.getSimulationSnapshot().currentStepId === "hand-hygiene-before-measurement"');
+	await new Promise(resolve => setTimeout(resolve, 2100));
+	assert.equal(await evaluate('document.querySelector("#step-guidance-hud").classList.contains("spoken-dialogue-hud")'), false,
+		"The skip-notice timeout must not replace the next task with the dialogue prompt");
+	assert.match(await evaluate('document.querySelector("#step-guidance-hud").innerText'), /higienize|higienização/i);
+	assert.equal(await evaluate('testApp.getSimulationSnapshot().currentStepId'), 'hand-hygiene-before-measurement');
 	assert.equal(await evaluate('spokenLines.length'), 7);
 	assert.equal(await evaluate('testApp.getSimulationSnapshot().communicationRecords["identify-patient"].timing'), 'ideal');
 	await run(() => {
