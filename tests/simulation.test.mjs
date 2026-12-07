@@ -238,12 +238,34 @@ test("phase V records near silence, then confirmation requires a further drop be
 	const context = setup();
 	until(context, "sound-disappearance-recorded");
 	const record = { type: "sound-disappearance-recorded", target: "gauge" };
-	assert.equal(context.controller.dispatch({ ...record, value: 62 }).accepted, true);
+	assert.equal(context.controller.dispatch({ ...record, value: 64 }).accepted, true);
 	assert.ok(!context.controller.getSnapshot().attempts.at(-1).inaccurate);
 	assert.equal(context.controller.dispatch({ type: "remaining-air-released", target: "cuff", value: 0 }).accepted, false);
-	assert.equal(context.controller.dispatch({ type: "disappearance-confirmed", target: "stethoscope", value: 43 }).accepted, false);
-	assert.equal(context.controller.dispatch({ type: "disappearance-confirmed", target: "stethoscope", value: 42 }).accepted, true);
+	assert.equal(context.controller.dispatch({ type: "disappearance-confirmed", target: "stethoscope", value: 45 }).accepted, false);
+	assert.equal(context.controller.dispatch({ type: "disappearance-confirmed", target: "stethoscope", value: 44 }).accepted, true);
 });
+
+for (const lateReading of [62, 0]) {
+	test(`a late diastolic of ${lateReading} mmHg is saved and lowers both scores`, () => {
+		const context = setup();
+		const { controller, clock } = context;
+		until(context, "sound-disappearance-recorded");
+		clock.advance((controller.getCuffPressure() - lateReading) / clinicalParameters.deflation.mmHgPerSecond * 1000);
+		controller.advancePressure(clock.now());
+		const value = Math.round(controller.getCuffPressure() / 2) * 2;
+		assert.equal(value, lateReading);
+		const result = controller.dispatch({ type: "sound-disappearance-recorded", target: "gauge", value });
+		assert.deepEqual([result.accepted, result.inaccurate], [true, true]);
+
+		const report = buildDebrief(finish(context));
+		const onTime = buildDebrief(finish(setup()));
+		assert.equal(report.readings.recordedDiastolic, lateReading);
+		assert.equal(report.readings.diastolicAccurate, false);
+		assert.deepEqual(report.stepsWithErrors.map(step => [step.stepId, step.errors]), [["identify-diastolic", 1]]);
+		assert.ok(report.physicalScore < onTime.physicalScore);
+		assert.ok(report.totalScore < onTime.totalScore);
+	});
+}
 test("final documentation is mandatory and exact readings and metadata are validated", () => {
 	const context = setup();
 	until(context, "measurement-documented");
@@ -309,6 +331,30 @@ test("debrief deducts rejected attempts from the step where they happened", () =
 	assert.ok(report.stepsWithErrors[0].lastFeedback.length > 0);
 	assert.ok(report.physicalScore < 100);
 	assert.equal(report.flawlessStepCount, report.physicalStepCount - 1);
+});
+test("repeated errors keep lowering the procedure score instead of capping at one step", () => {
+	const elisa = patientCases.find(patient => patient.id === "elisa-infant-cuff").config;
+	const context = setup(elisa);
+	for (const topic of ["identify-patient", "check-readiness", "explain-and-rest"]) {
+		assert.equal(context.controller.dispatchLateralDialogue(topic).accepted, true);
+	}
+	until(context, "first-sound-recorded");
+	assert.equal(context.controller.dispatch({ type: "first-sound-recorded", target: "gauge", value: 126 }).inaccurate, true);
+	until(context, "sound-disappearance-recorded");
+	assert.equal(context.controller.dispatch({ type: "sound-disappearance-recorded", target: "gauge", value: 108 }).inaccurate, true);
+	until(context, "disappearance-confirmed");
+	for (let i = 0; i < 16; i++) {
+		assert.equal(context.controller.dispatch({ type: "disappearance-confirmed", target: "stethoscope", value: 300 }).accepted, false);
+	}
+	finish(context);
+	assert.equal(context.controller.dispatchLateralDialogue("inform-patient").accepted, true);
+	const report = buildDebrief(context.controller.getSnapshot());
+	assert.equal(report.physicalStepCount, 17);
+	assert.equal(report.stepsWithErrors.find(step => step.stepId === "confirm-disappearance").errors, 16);
+	assert.equal(report.readings.recordedSystolic, 126);
+	assert.equal(report.readings.recordedDiastolic, 108);
+	assert.equal(report.physicalScore, 47);
+	assert.equal(report.totalScore, 74);
 });
 test("debrief scores communication from omission and timing", () => {
 	const omitted = buildDebrief(finish(setup()));

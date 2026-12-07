@@ -150,6 +150,8 @@ export class InteractionManager {
 	private _handInstruments: HandInstruments | null = null;
 	private _xrDialogueTargets: Mesh[] = [];
 	private _xrDialogueSkipTarget: Mesh | null = null;
+	private _xrDialogueSkipRoot: TransformNode | null = null;
+	private _xrDialogueSkipTexture: DynamicTexture | null = null;
 	private readonly _skipTouches = new Set<string>();
 	private _dialogueTriggerRoot: TransformNode | null = null;
 	private _dialogueTriggerMesh: Mesh | null = null;
@@ -362,13 +364,15 @@ export class InteractionManager {
 		const target = this._xrDialogueSkipTarget;
 		if (frame.gesture.tracked && frame.indexTip && target) {
 			const tip = Vector3.TransformCoordinates(frame.indexTip, target.computeWorldMatrix(true).clone().invert());
-			const inside = Math.abs(tip.x) <= 0.071 && Math.abs(tip.y) <= 0.017;
-			if (target.isEnabled() && inside && Math.abs(tip.z) <= 0.018 && frame.indexExtended && !this._skipTouches.has(frame.handId)) {
+			// A broad, world-fixed target above the patient; point and touch with
+			// the index finger, without requiring a thumb-index pinch.
+			const inside = Math.abs(tip.x) <= 0.22 && Math.abs(tip.y) <= 0.03;
+			if (target.isEnabled() && inside && Math.abs(tip.z) <= 0.035 && frame.indexExtended && !this._skipTouches.has(frame.handId)) {
 				this._skipTouches.add(frame.handId);
 				this._skipSpokenLine();
 				return true;
 			}
-			if (!inside || Math.abs(tip.z) > 0.035) this._skipTouches.delete(frame.handId);
+			if (!inside || Math.abs(tip.z) > 0.055) this._skipTouches.delete(frame.handId);
 		} else if (!frame.gesture.tracked) {
 			this._skipTouches.delete(frame.handId);
 		}
@@ -1148,12 +1152,53 @@ export class InteractionManager {
 		closeTarget.metadata = { logicalTarget: "dialogue-close" };
 		this._xrDialogueTargets.push(closeTarget);
 
-		const skipTarget = CreatePlane("xr-dialogue-skip-target", { width: 0.14, height: 0.034 }, this._scene);
-		skipTarget.parent = slateRoot;
-		skipTarget.position.set((884 / 1024 - 0.5) * 0.95 * 0.7, (0.5 - 486 / 512) * 0.50 * 0.7, -0.003);
-		skipTarget.material = targetMaterial;
+		const skipRoot = new TransformNode("xr-dialogue-skip-root", this._scene);
+		const patient = this._scene.getTransformNodeByName("patient-root");
+		if (patient) {
+			patient.computeWorldMatrix(true);
+			const bounds = patient.getHierarchyBoundingVectors(true);
+			skipRoot.position.set(
+				(bounds.min.x + bounds.max.x) / 2,
+				bounds.max.y + 0.11,
+				(bounds.min.z + bounds.max.z) / 2,
+			);
+		} else {
+			skipRoot.position.fromArray(clinicalLayout.dialogueTrigger);
+		}
+		const learnerPosition = Vector3.FromArray(clinicalLayout.stations.cadeira.position);
+		const faceDirection = learnerPosition.subtract(skipRoot.position);
+		skipRoot.rotation.y = Math.atan2(-faceDirection.x, -faceDirection.z);
+		skipRoot.setEnabled(false);
+		const skipPanel = CreateBox("xr-dialogue-skip-panel", { width: 0.50, height: 0.22, depth: 0.035 }, this._scene);
+		skipPanel.parent = skipRoot;
+		const panelMaterial = new StandardMaterial("xr-dialogue-skip-panel-material", this._scene);
+		panelMaterial.diffuseColor = Color3.FromHexString("#0F2620");
+		panelMaterial.emissiveColor = Color3.FromHexString("#0C1E19");
+		skipPanel.material = panelMaterial;
+		skipPanel.isPickable = false;
+		const skipTarget = CreateBox("xr-dialogue-skip-target", { width: 0.44, height: 0.06, depth: 0.04 }, this._scene);
+		skipTarget.parent = skipRoot;
+		skipTarget.position.y = -0.069;
+		const skipMaterial = new StandardMaterial("xr-dialogue-skip-shell-material", this._scene);
+		skipMaterial.diffuseColor = Color3.FromHexString("#175C48");
+		skipMaterial.emissiveColor = Color3.FromHexString("#0C3429");
+		skipTarget.material = skipMaterial;
 		skipTarget.isPickable = true;
 		skipTarget.metadata = { logicalTarget: "spoken-dialogue-skip" };
+		const skipFace = CreatePlane("xr-dialogue-skip-face", { width: 0.48, height: 0.20 }, this._scene);
+		skipFace.parent = skipRoot;
+		// Keep the text surface in front of the pressable box so its caption isn't occluded.
+		skipFace.position.z = -0.024;
+		skipFace.isPickable = false;
+		const skipTexture = new DynamicTexture("xr-dialogue-skip-texture", { width: 512, height: 256 }, this._scene, false);
+		skipTexture.hasAlpha = true;
+		const skipFaceMaterial = new StandardMaterial("xr-dialogue-skip-face-material", this._scene);
+		skipFaceMaterial.diffuseTexture = skipTexture;
+		skipFaceMaterial.emissiveColor = Color3.White();
+		skipFaceMaterial.backFaceCulling = false;
+		skipFace.material = skipFaceMaterial;
+		this._xrDialogueSkipRoot = skipRoot;
+		this._xrDialogueSkipTexture = skipTexture;
 		this._xrDialogueSkipTarget = skipTarget;
 		this._xrDialogueTargets.push(skipTarget);
 	}
@@ -1704,17 +1749,52 @@ export class InteractionManager {
 		}
 		this._arrowRoot?.setEnabled(false);
 		this._xrDialogueTargets.forEach(target => target.setEnabled(false));
+		this._xrDialogueSkipRoot?.setEnabled(this._speaking);
 		this._xrDialogueSkipTarget?.setEnabled(this._speaking && !this._spokenSkipPending);
 		this._xrPressureBoardRoot?.setEnabled(false);
-		this._renderXrSlate(0, "Modo de diálogo", text, "Paciente", "Paciente", null);
-		if (this._xrSlateTexture) {
-			this._drawSpokenDialogueCard(this._xrSlateTexture.getContext() as unknown as CanvasRenderingContext2D, text);
-			this._xrSlateTexture.update();
+		this._xrSlateRoot?.setEnabled(false);
+		if (this._xrDialogueSkipTexture) {
+			this._drawPatientDialogueSkipCard(this._xrDialogueSkipTexture.getContext() as unknown as CanvasRenderingContext2D, text);
+			this._xrDialogueSkipTexture.update();
 		}
-		if (this._xrSlatePlane) {
-			this._xrSlatePlane.scaling.setAll(0.7);
-			this._xrSlatePlane.renderingGroupId = 3;
-		}
+	}
+
+	/** Compact speech and skip card anchored above the patient, outside the head-locked slate. */
+	private _drawPatientDialogueSkipCard(ctx: CanvasRenderingContext2D, text: string): void {
+		const font = "'Segoe UI', Arial, sans-serif";
+		ctx.clearRect(0, 0, 512, 256);
+		ctx.fillStyle = "#0F2620";
+		ctx.strokeStyle = "#3F8F77";
+		ctx.lineWidth = 3;
+		ctx.beginPath();
+		ctx.roundRect(3, 3, 506, 250, 22);
+		ctx.fill();
+		ctx.stroke();
+		const line = text.replace(/^(Profissional|Paciente):\s*/, "");
+		const label = text.startsWith("Profissional:") ? "PROFISSIONAL" : text.startsWith("Paciente:") ? "PACIENTE" : "ORIENTAÇÃO";
+		ctx.textAlign = "left";
+		ctx.textBaseline = "alphabetic";
+		ctx.fillStyle = "#BCEBD9";
+		ctx.font = `bold 20px ${font}`;
+		ctx.fillText(label, 20, 30);
+		ctx.fillStyle = "#FFFFFF";
+		ctx.font = `24px ${font}`;
+		const wrapped = this._wrapLines(ctx, line, 468);
+		const lines = wrapped.slice(0, 3);
+		if (wrapped.length > 3) lines[2] = lines[2].replace(/\s*\S*$/, "…");
+		lines.forEach((lineText, index) => ctx.fillText(lineText, 20, 62 + index * 31));
+		ctx.fillStyle = "#175C48";
+		ctx.strokeStyle = "#BCEBD9";
+		ctx.lineWidth = 2;
+		ctx.beginPath();
+		ctx.roundRect(18, 190, 476, 52, 14);
+		ctx.fill();
+		ctx.stroke();
+		ctx.fillStyle = "#FFFFFF";
+		ctx.textAlign = "center";
+		ctx.textBaseline = "middle";
+		ctx.font = `bold 26px ${font}`;
+		ctx.fillText(this._spokenSkipPending ? "FALA PULADA" : "TOQUE PARA PULAR A FALA  ›", 256, 216);
 	}
 
 	/** Splits text into lines no wider than maxWidth with the font currently set on ctx. */
@@ -1872,17 +1952,10 @@ export class InteractionManager {
 		ctx.font = `22px ${font}`;
 		ctx.fillText(hasLine ? "Áudio em português · acompanhe as legendas" : "A conversa começa automaticamente", 40, 492);
 		if (this._speaking && !this._spokenSkipPending) {
-			ctx.fillStyle = "rgba(47, 125, 102, 0.96)";
-			ctx.strokeStyle = "#bcebd9";
-			ctx.lineWidth = 3;
-			ctx.beginPath();
-			ctx.roundRect(776, 463, 216, 46, 14);
-			ctx.fill();
-			ctx.stroke();
-			ctx.fillStyle = "#ffffff";
-			ctx.font = `bold 20px ${font}`;
+			ctx.fillStyle = "#bcebd9";
+			ctx.font = `bold 18px ${font}`;
 			ctx.textAlign = "right";
-			ctx.fillText("PULAR FALA  ›", 978, 492);
+			ctx.fillText("Pule a fala no botão acima do paciente", 984, 492);
 			ctx.textAlign = "left";
 		}
 		if (this._spokenSkipNotice) {
@@ -1897,6 +1970,7 @@ export class InteractionManager {
 		const camera = this._scene.activeCamera;
 		if (!root || !camera) return;
 		if (!this._isSpokenStep()) {
+			this._xrDialogueSkipRoot?.setEnabled(false);
 			if (this._slateRestPosition) {
 				root.position.copyFrom(this._slateRestPosition);
 				if (this._xrSlatePlane) {
@@ -1907,17 +1981,27 @@ export class InteractionManager {
 				root.rotation.copyFrom(this._slateRestRotation!);
 				this._slateRestPosition = null;
 			}
+			this._xrSlateRoot?.setEnabled(true);
 			return;
 		}
-		if (!this._slateRestPosition) {
-			this._slateRestPosition = root.position.clone();
-			this._slateRestRotation = root.rotation.clone();
+		this._xrSlateRoot?.setEnabled(false);
+		if (this._speaking) {
+			// Keep the card at a stable world position while facing the learner.
+			// Yaw only, so looking up/down never tilts the text.
+			camera.computeWorldMatrix();
+			const skipRoot = this._xrDialogueSkipRoot;
+			if (skipRoot) {
+				const towardCamera = camera.globalPosition.subtract(skipRoot.position);
+				towardCamera.y = 0;
+				if (towardCamera.lengthSquared() > 0.0001) {
+					// The text plane's readable side faces local -Z.
+					skipRoot.rotation.y = Math.atan2(-towardCamera.x, -towardCamera.z);
+				}
+			}
+			return;
 		}
-		root.position.copyFrom(camera.globalPosition.add(camera.getForwardRay().direction.scale(0.85))
-			.add(camera.getDirection(Vector3.Down()).scale(0.12)));
-		root.rotationQuaternion = Quaternion.FromRotationMatrix(camera.getWorldMatrix());
 		const patient = this._scene.getTransformNodeByName("patient-root");
-		if (!patient || this._speaking) return;
+		if (!patient) return;
 		const bounds = patient.getHierarchyBoundingVectors(true);
 		const center = bounds.min.add(bounds.max).scale(0.5);
 		const towardPatient = center.subtract(camera.globalPosition);
@@ -2094,6 +2178,7 @@ export class InteractionManager {
 			this._renderSpokenDialogue();
 			return;
 		}
+		this._xrDialogueSkipRoot?.setEnabled(false);
 
 		if (this._dialogueOpen) {
 			this._renderDialogueHUD(snapshot);
@@ -2832,6 +2917,11 @@ export class InteractionManager {
 		this._xrPressureBoardTargets = [];
 		this._xrDialogueTargets.forEach(target => target.dispose());
 		this._xrDialogueTargets = [];
+		this._xrDialogueSkipRoot?.dispose(false, true);
+		this._xrDialogueSkipRoot = null;
+		this._xrDialogueSkipTarget = null;
+		this._xrDialogueSkipTexture?.dispose();
+		this._xrDialogueSkipTexture = null;
 		this._xrSlateTexture?.dispose();
 		this._xrSlateTexture = null;
 		this._xrPressureBoardTexture?.dispose();

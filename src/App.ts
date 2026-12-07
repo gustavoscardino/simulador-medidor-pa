@@ -1,3 +1,4 @@
+import { rebuildPatientArm } from "./scene/rebuildPatientArm";
 import { buildFittedCuff } from "./scene/buildFittedCuff";
 import { Scene } from "@babylonjs/core/scene";
 import { Engine } from "@babylonjs/core/Engines/engine";
@@ -477,8 +478,9 @@ export class App {
 			mesh.checkCollisions = true;
 			mesh.metadata = { assetId: "patient", logicalTarget: "patient" };
 		}
-		// Cloth shells are visual only: no collisions, picking or logical target.
+		// Apply clothing materials to the posed body so they move with it.
 		dressing?.dress();
+		rebuildPatientArm(patient);
 
 		// Use the actual desktop height, not the model origin or an assumed desk height.
 		if (!table) throw new Error("Mesa de instrumentos não encontrada.");

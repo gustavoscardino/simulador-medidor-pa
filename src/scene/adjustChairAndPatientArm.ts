@@ -72,6 +72,11 @@ export function raiseChairArmrest(chairRoot: TransformNode, deltaElevationY = 0.
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { MANNEQUIN_VERTEX_COUNT, RIGHT_ARM_FIRST_VERTEX, RIGHT_ARM_LAST_VERTEX, RIGHT_ARM_OUTER_VERTICES } from "./patientClothingRegions";
 
+function smoothStep(value: number): number {
+	const t = Math.max(0, Math.min(1, value));
+	return t * t * (3 - 2 * t);
+}
+
 /**
  * Re-poses the seated mannequin's right arm so that the forearm and hand
  * are supported horizontally on the elevated armrest at heart level.
@@ -99,7 +104,8 @@ export function posePatientRightArm(patientRoot: TransformNode): void {
 
 		const dxHand = -0.235;
 		const dyHand = +0.010;
-		const dzHand = +0.265;
+		// The wrist and palm need more lift than the elbow to rest on the pad.
+		const dzHand = +0.313;
 
 		let modified = false;
 
@@ -123,24 +129,24 @@ export function posePatientRightArm(patientRoot: TransformNode): void {
 			const y = origPos[i + 1];
 			const z = origPos[i + 2];
 
-			if (z >= 0.64) {
-				// Upper arm: smooth blend from shoulder anchor (z ~ 0.98) down to elbow (z ~ 0.64)
-				const t = Math.max(0, Math.min(1, (0.98 - z) / (0.98 - 0.64)));
-				const w = t * t * (3 - 2 * t);
-				pos[i] += dxElbow * w;
-				pos[i + 1] += dyElbow * w;
-				pos[i + 2] += dzElbow * w;
-			} else {
-				// Forearm and hand: linear progression from elbow (y ~ 0.10) to hand (y ~ -0.24) resting on the pad
-				const s = Math.max(0, Math.min(1, (0.10 - y) / (0.10 - (-0.24))));
-				const dx = dxElbow + (dxHand - dxElbow) * s;
-				const dy = dyElbow + (dyHand - dyElbow) * s;
-				const dz = dzElbow + (dzHand - dzElbow) * s;
+			// Blend across the joint so neighboring elbow vertices move together
+			// as the forearm rises, including those on opposite sides of the bend.
+			const upper = smoothStep((0.98 - z) / 0.34);
+			const forearm = Math.max(0, Math.min(1, (0.10 - y) / 0.34))
+				* smoothStep((0.68 - z) / 0.08);
 
-				pos[i] += dx;
-				pos[i + 1] += dy;
-				pos[i + 2] += dz;
-			}
+			// Ease the oversized cross section just above the elbow into the
+			// narrower upper arm. Center the taper on the source arm, not the cuff.
+			const taper = smoothStep((z - 0.61) / 0.065) * smoothStep((0.77 - z) / 0.08)
+				* smoothStep((y + 0.025) / 0.07);
+			// Restore volume across the upper arm, including the skin under the
+			// band, and blend into the shoulder and elbow over several mesh rows.
+			const upperArmVolume = smoothStep((z - 0.68) / 0.09) * smoothStep((0.93 - z) / 0.11);
+			pos[i] += dxElbow * upper + (dxHand - dxElbow) * forearm
+				+ (origPos[i] + 0.19) * (0.18 * upperArmVolume - 0.18 * taper);
+			pos[i + 1] += dyElbow * upper + (dyHand - dyElbow) * forearm
+				+ (y - 0.108) * 0.18 * upperArmVolume - (y - 0.095) * 0.12 * taper;
+			pos[i + 2] += dzElbow * upper + (dzHand - dzElbow) * forearm;
 		}
 
 		if (modified) {

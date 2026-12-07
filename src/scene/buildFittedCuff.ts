@@ -2,8 +2,6 @@ import { Scene } from "@babylonjs/core/scene";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
-import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
-import { CreatePlane } from "@babylonjs/core/Meshes/Builders/planeBuilder";
 import { Ray } from "@babylonjs/core/Culling/ray";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
@@ -13,7 +11,7 @@ import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 
 /** Fitted fabric cuff aligned to the current mannequin's posed right upper arm. */
 export function buildFittedCuff(scene: Scene, patient: TransformNode): Mesh {
-	const body = patient.getChildMeshes().find(mesh => mesh.getTotalVertices() === 1464);
+	const body = patient.getChildMeshes().find(mesh => mesh.metadata?.patientBody || mesh.getTotalVertices() === 1464);
 	const positions = body?.getVerticesData("position");
 	const bodyIndices = body?.getIndices();
 	if (!body || !positions || !bodyIndices) throw new Error("Braço do paciente não encontrado para posicionar o manguito.");
@@ -35,24 +33,27 @@ export function buildFittedCuff(scene: Scene, patient: TransformNode): Mesh {
 		const delta = point.subtract(center);
 		return delta.subtract(axis.scale(Vector3.Dot(delta, axis))).length();
 	})) + 0.002;
-	const halfWidth = 0.065;
+	const halfWidth = 0.060;
 	const cuff = CreateCylinder("fitted-cuff-sleeve", {
 		height: halfWidth * 2, diameter: radius * 2, subdivisions: 24,
 		tessellation: 128, cap: Mesh.NO_CAP, sideOrientation: Mesh.DOUBLESIDE,
 	}, scene);
-	cuff.position.copyFrom(center);
+	// Keep the lower edge clear of the bend and the upper edge clear of the shoulder.
+	cuff.position.copyFrom(center).addInPlace(axis.scale(0.007));
 	cuff.rotationQuaternion = Quaternion.Identity();
 	Quaternion.FromUnitVectorsToRef(Vector3.Up(), axis, cuff.rotationQuaternion);
 	cuff.computeWorldMatrix(true);
 	const inverse = cuff.getWorldMatrix().clone().invert();
 	const localArm = points(Array.from({ length: body.getTotalVertices() }, (_, index) => index))
 		.map(point => Vector3.TransformCoordinates(point, inverse));
-	const triangles: [Vector3, Vector3, Vector3][] = [];
+	const triangles: { corners: [Vector3, Vector3, Vector3]; low: number; high: number }[] = [];
 	for (let i = 0; i < bodyIndices.length; i += 3) {
 		const a = bodyIndices[i], b = bodyIndices[i + 1], c = bodyIndices[i + 2];
 		const corners: [Vector3, Vector3, Vector3] = [localArm[a], localArm[b], localArm[c]];
-		if (corners.every(point => point.y < -halfWidth) || corners.every(point => point.y > halfWidth)) continue;
-		triangles.push(corners);
+		const low = Math.min(...corners.map(point => point.y));
+		const high = Math.max(...corners.map(point => point.y));
+		if (high < -halfWidth || low > halfWidth) continue;
+		triangles.push({ corners, low, high });
 	}
 
 	// Follow the skin at every row around the full band, including the two hems.
@@ -60,11 +61,12 @@ export function buildFittedCuff(scene: Scene, patient: TransformNode): Mesh {
 	const fabricRadius = (y: number, direction: Vector3): number => {
 		const ray = new Ray(new Vector3(0, y, 0), direction);
 		let distance = Infinity;
-		for (const [a, b, c] of triangles) {
-			const hit = ray.intersectsTriangle(a, b, c);
+		for (const { corners, low, high } of triangles) {
+			if (y < low || y > high) continue;
+			const hit = ray.intersectsTriangle(...corners);
 			if (hit && hit.distance > 0) distance = Math.min(distance, hit.distance);
 		}
-		return Number.isFinite(distance) ? distance + 0.006 : radius;
+		return Number.isFinite(distance) ? distance + 0.007 : radius;
 	};
 	const cloth = cuff.getVerticesData("position")!;
 	const indices = cuff.getIndices()!;
@@ -102,19 +104,44 @@ export function buildFittedCuff(scene: Scene, patient: TransformNode): Mesh {
 	texture.update();
 	fabric.diffuseTexture = texture;
 	cuff.material = fabric;
+	// Sew the flap and label onto the same curved surface so neither sinks
+	// into the fabric when the cuff is refit to a different contour.
+	const makePatch = (name: string, centerY: number, height: number, halfAngle: number, clearance: number): Mesh => {
+		const columns = 12, rows = 16;
+		const points: number[] = [], uv: number[] = [], indices: number[] = [], normals: number[] = [];
+		for (let row = 0; row <= rows; row++) {
+			const y = centerY + (row / rows - 0.5) * height;
+			for (let col = 0; col <= columns; col++) {
+				const angle = (col / columns * 2 - 1) * halfAngle;
+				const direction = new Vector3(Math.cos(angle), 0, Math.sin(angle));
+				const radius = fabricRadius(y, direction) + clearance;
+				points.push(direction.x * radius, y, direction.z * radius);
+				uv.push(1 - col / columns, row / rows);
+				if (row === rows || col === columns) continue;
+				const corner = row * (columns + 1) + col;
+				const nextRow = corner + columns + 1;
+				indices.push(corner, nextRow, corner + 1, corner + 1, nextRow, nextRow + 1);
+			}
+		}
+		VertexData.ComputeNormals(points, indices, normals);
+		const patch = new Mesh(name, scene);
+		const geometry = new VertexData();
+		geometry.positions = points;
+		geometry.indices = indices;
+		geometry.normals = normals;
+		geometry.uvs = uv;
+		geometry.applyToMesh(patch);
+		patch.parent = cuff;
+		patch.isPickable = false;
+		return patch;
+	};
+
 	const trim = new StandardMaterial("fitted-cuff-trim", scene);
 	trim.diffuseColor = Color3.FromHexString("#10191e");
 	trim.specularColor.setAll(0.02);
-	const flap = CreateBox("fitted-cuff-velcro", { width: 0.004, height: 0.105, depth: 0.033 }, scene);
-	flap.parent = cuff;
-	flap.position.x = fabricRadius(0, Vector3.Right()) + 0.001;
-	flap.material = trim;
-	flap.isPickable = false;
-	const tag = CreatePlane("fitted-cuff-artery-label", { width: 0.032, height: 0.043 }, scene);
-	tag.parent = cuff;
-	tag.position.set(fabricRadius(-0.015, Vector3.Right()) + 0.0032, -0.015, 0);
-	tag.rotation.y = -Math.PI / 2;
-	tag.isPickable = false;
+	trim.backFaceCulling = false;
+	makePatch("fitted-cuff-velcro", 0, 0.105, 0.32, 0.003).material = trim;
+	const tag = makePatch("fitted-cuff-artery-label", -0.015, 0.043, 0.28, 0.005);
 	const labelTexture = new DynamicTexture("fitted-cuff-label-texture", { width: 256, height: 320 }, scene, false);
 	const labelContext = labelTexture.getContext() as unknown as CanvasRenderingContext2D;
 	labelContext.fillStyle = "#e8eeeb";
@@ -131,6 +158,7 @@ export function buildFittedCuff(scene: Scene, patient: TransformNode): Mesh {
 	const label = new StandardMaterial("fitted-cuff-label", scene);
 	label.diffuseTexture = labelTexture;
 	label.specularColor.setAll(0);
+	label.backFaceCulling = false;
 	tag.material = label;
 	cuff.computeWorldMatrix(true);
 	return cuff;

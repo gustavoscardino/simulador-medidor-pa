@@ -85,7 +85,7 @@ export function nextMockEvent(controller: SimulationController, clock: MockClock
 			break;
 		}
 		case "confirmation": {
-			const target = config.pressure.diastolic - parameters.confirmation.minDrop;
+			const target = Math.max(0, observedDiastolic - parameters.confirmation.minDrop);
 			while (controller.getCuffPressure() > target) {
 				clock.advance(100);
 				controller.advancePressure(clock.now());

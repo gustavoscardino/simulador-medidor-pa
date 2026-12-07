@@ -86,8 +86,8 @@ test("garments never overlap and jeans/shoes avoid the torso and head", () => {
 	for (const v of shells.shoes) assert.ok(z(v) <= patientClothing.ankleZ + 1e-6, `shoe vertex ${v} too high`);
 });
 
-test("jeans stay flush where the hand rests on the thigh and open up away from it", () => {
-	const values = [...new Set(shells.jeans)].map(v => plan.jeansClearance[v]);
-	assert.ok(values.some(value => value < 0.5), "some jeans vertices are pinned to the hand");
-	assert.ok(values.some(value => value === 1), "most jeans vertices carry the full cloth thickness");
+test("skin and clothing cover the original triangles without adding holes or overlaps", () => {
+	const key = (list, start) => `${list[start]}_${list[start + 1]}_${list[start + 2]}`;
+	const triangleKeys = list => Array.from({ length: list.length / 3 }, (_, i) => key(list, i * 3)).sort();
+	assert.deepEqual(triangleKeys([shells.skin, shells.shirt, shells.jeans, shells.shoes].flat()), triangleKeys(indices));
 });

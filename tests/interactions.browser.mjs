@@ -251,7 +251,7 @@ try {
 	// reactions with explicit timestamps (2 s at 20 updates per second) instead.
 	const lookFrom = side => evaluate(`(() => {
 		const scene = testApp._scene;
-		const body = scene.meshes.find(mesh => mesh.name.startsWith("patient_") && mesh.getTotalVertices() === 1464);
+		const body = scene.meshes.find(mesh => mesh.metadata?.patientBody);
 		const Vector3 = scene.activeCamera.position.constructor;
 		const learner = Vector3.TransformCoordinates(new Vector3(${side} * 0.6, -1.0, 1.1), body.getWorldMatrix());
 		scene.activeCamera.position.copyFrom(learner);
@@ -259,13 +259,13 @@ try {
 		window.reactionNow = Math.max(window.reactionNow ?? 0, performance.now()) + 1000;
 		for (let step = 0; step < 40; step++) reactions.update(learner, window.reactionNow += 50);
 		const manager = body.morphTargetManager;
-		const shirt = scene.getMeshByName("clothing-shirt");
-		return { targets: manager?.numTargets, shirt: shirt?.morphTargetManager?.numTargets, breath: manager.getTarget(0).influence, left: manager.getTarget(1).influence, right: manager.getTarget(2).influence };
+		const shirt = body.material.subMaterials.some(material => material.name === "clothing-shirt-material");
+		return { targets: manager?.numTargets, shirt, breath: manager.getTarget(0).influence, left: manager.getTarget(1).influence, right: manager.getTarget(2).influence };
 	})()`);
 	const first = await lookFrom(1);
 	const second = await lookFrom(-1);
 	assert.equal(first.targets, 3);
-	assert.equal(first.shirt, 3);
+	assert.equal(first.shirt, true);
 	assert.notEqual(first.breath, second.breath, "breathing moves");
 	const turn = side => side.left - side.right;
 	assert.ok(Math.abs(turn(first)) > 0.6 && Math.abs(turn(second)) > 0.6 && Math.sign(turn(first)) !== Math.sign(turn(second)),
@@ -273,7 +273,7 @@ try {
 
 	// --- Reset leaves no morph targets, overlays or touch feedback behind.
 	assert.deepEqual(await run(() => {
-		const body = testApp._scene.meshes.find(mesh => mesh.name.startsWith("patient_") && mesh.getTotalVertices() === 1464);
+		const body = testApp._scene.meshes.find(mesh => mesh.metadata?.patientBody);
 		testApp.resetSession("evaluation");
 		const next = testApp.getInteractionManager();
 		return {
