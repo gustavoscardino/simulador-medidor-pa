@@ -1,5 +1,7 @@
 import dialoguePhrases from "./dialoguePhrases.json";
 import { DialogueAudio } from "./DialogueAudio";
+import { naturalIdentity, naturalPatient, naturalProfessional } from "./dialogueNatural";
+import { patientCases } from "../simulation/patientCases";
 import { HandInstruments, type InstrumentHandFrame } from "./HandInstruments";
 import { connectCuffInstrument } from "../scene/connectCuffInstrument";
 import { Scene } from "@babylonjs/core/scene";
@@ -2040,7 +2042,11 @@ export class InteractionManager {
 	}
 
 	private _speak(text: string, useRecording = true): Promise<void> {
-		const recording = useRecording ? this._dialogueAudio.getClip(text, this._app.getSimulationSnapshot()?.config.patient.voiceProfile ?? "male") : undefined;
+		const patient = this._app.getSimulationSnapshot()?.config.patient;
+		const patientCase = patientCases.find(({ config }) => config.patient.name === patient?.name
+			&& config.patient.dateOfBirth === patient?.dateOfBirth && config.patient.voiceProfile === patient?.voiceProfile);
+		const profile = this._dialogueAudio.hasNaturalPack ? patientCase?.id ?? "shared" : patient?.voiceProfile ?? "male";
+		const recording = useRecording ? this._dialogueAudio.getClip(text, profile) : undefined;
 		if (recording) {
 			this._showSpokenLine(text);
 			this._renderSpokenDialogue();
@@ -2112,11 +2118,23 @@ export class InteractionManager {
 		const config = snapshot.config;
 		const systolic = snapshot.observations["identify-systolic:first-sound-recorded"];
 		const diastolic = snapshot.observations[config.persistentSounds ? "persistent-sounds:muffling-recorded" : "identify-diastolic:sound-disappearance-recorded"];
-		const exchanges: Record<SpokenTopic, [string, string]> = {
+		const result = `Profissional: Sua pressão medida foi ${systolic} por ${diastolic} milímetros de mercúrio.${config.persistentSounds ? " Os sons persistiram até zero; o abafamento foi registrado." : ""}`;
+		const patientResults = this._dialogueAudio.hasNaturalPack ? naturalPatient.results : dialoguePhrases["results-patient"];
+		const reply = config.patient.voiceProfile === "female" ? patientResults.replace("Obrigado", "Obrigada") : patientResults;
+		const exchanges: Record<SpokenTopic, string[]> = this._dialogueAudio.hasNaturalPack ? {
+			"identify-patient": [naturalProfessional.identification, naturalIdentity(config.patient)],
+			"check-readiness": [
+				naturalProfessional.bladder, naturalPatient.bladder,
+				naturalProfessional.exercise, naturalPatient.exercise,
+				naturalProfessional.intake, naturalPatient.intake,
+			],
+			"explain-and-rest": [naturalProfessional.explanation, naturalPatient.explanation],
+			"inform-patient": [result, reply],
+		} : {
 			"identify-patient": [dialoguePhrases["identification-professional"], `Paciente: Meu nome é ${config.patient.name} e nasci em ${config.patient.dateOfBirth}.`],
 			"check-readiness": [dialoguePhrases["readiness-professional"], dialoguePhrases["readiness-patient"]],
 			"explain-and-rest": [dialoguePhrases["explanation-professional"], dialoguePhrases["explanation-patient"]],
-			"inform-patient": [`Profissional: Sua pressão medida foi ${systolic} por ${diastolic} milímetros de mercúrio.${config.persistentSounds ? " Os sons persistiram até zero; o abafamento foi registrado." : ""}`, config.patient.voiceProfile === "female" ? dialoguePhrases["results-patient"].replace("Obrigado", "Obrigada") : dialoguePhrases["results-patient"]],
+			"inform-patient": [result, reply],
 		};
 		for (const line of exchanges[topic]) {
 			await this._speak(line);

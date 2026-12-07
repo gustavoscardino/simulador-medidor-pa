@@ -1,5 +1,20 @@
 # Offline Portuguese dialogue recordings
 
+## Current recordings
+
+The active manifest lists 346 Brazilian Portuguese WAVs supplied with the
+Edge TTS v2 pack. The generator metadata records a rate of +18% and the original
+pitch. Antônio voices the professional, narration, Bruno and Diego. Francisca
+voices Ana, Clara and Elisa. Each file is mono PCM at 24 kHz and 16 bits.
+
+The guided conversation follows the captions in `src/interaction/dialogueNatural.ts`.
+Each preparation question has its own recorded reply. The professional announces
+the learner's recorded pressure. The player uses a complete recording when the
+caption matches exactly and assembles the announcement from recorded fragments
+otherwise. The app plays the WAVs locally using Web Audio.
+
+## Previous Piper and Kokoro recordings
+
 Generated locally with Piper TTS 1.8.0 and kokoro-onnx 0.4.7 on 2026-11-17. No speech service, API key,
 Piper engine, or ONNX voice model is included in the browser application.
 

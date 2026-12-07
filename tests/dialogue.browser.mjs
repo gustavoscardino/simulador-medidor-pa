@@ -67,8 +67,8 @@ try {
 		const context = new AudioContext();
 		try {
 			for (const clip of manifest.clips) {
-				const url = recordings.getClip(clip.text, clip.profile === "female" ? "female" : "male");
-				if (!url) throw new Error(`Missing bundled clip: ${clip.id}`);
+				const url = recordings.getClip(clip.text, clip.profile);
+				if (typeof url !== "string" || !url.endsWith(`/${clip.id}.wav`)) throw new Error(`Missing bundled clip: ${clip.id}`);
 				const response = await fetch(url);
 				if (!response.ok) throw new Error(`Audio HTTP ${response.status}`);
 				const decoded = await context.decodeAudioData(await response.arrayBuffer());
@@ -88,17 +88,14 @@ try {
 			};
 			return context;
 		});
-		if (!await real.play(real.getClip("Paciente: Obrigado por me informar o resultado."))) throw new Error("Real bundled playback failed");
+		if (!await real.play(real.getClip("Paciente: Ah, entendi. Obrigado!", "bruno-large-cuff"))) throw new Error("Real bundled playback failed");
 		real.dispose();
 		const { patientCases } = await import("/src/simulation/patientCases.ts");
 		for (const { id, config: { patient } } of patientCases) {
-			const expectedVoice = ["Ana", "Clara", "Elisa"].includes(patient.name) ? "pf_dora" : "pt_BR-faber-medium";
-			const clip = manifest.clips.find(clip => clip.id === `identity-${id}`);
-			if (clip.voice !== expectedVoice || clip.profile !== patient.voiceProfile) throw new Error(`Incorrect patient voice: ${patient.name}`);
-			for (const text of ["Paciente: Minha bexiga está vazia. Não fiz essas atividades nos últimos 90 minutos e não consumi essas substâncias nos últimos 30 minutos.", patient.voiceProfile === "female" ? "Paciente: Obrigada por me informar o resultado." : "Paciente: Obrigado por me informar o resultado."]) {
-				const match = manifest.clips.find(clip => clip.text === text && clip.profile === patient.voiceProfile);
-				if (match?.voice !== expectedVoice) throw new Error(`Inconsistent patient reply: ${patient.name}`);
-			}
+			const expectedVoice = patient.voiceProfile === "female" ? "pt-BR-FranciscaNeural" : "pt-BR-AntonioNeural";
+			const replies = manifest.clips.filter(clip => clip.profile === id);
+			if (replies.length !== 6 || replies.some(clip => clip.voice !== expectedVoice)) throw new Error(`Incorrect patient voice: ${patient.name}`);
+			if (!recordings.getClip(`Paciente: Claro. Meu nome é ${patient.name}. Nasci em ${patient.dateOfBirth}.`, id)) throw new Error(`Missing identity: ${patient.name}`);
 		}
 		const sources = [];
 		const fakeContext = { state: "running", destination: {},
@@ -128,7 +125,7 @@ try {
 		const failed = new DialogueAudio(() => fakeContext, async () => { throw new Error("Missing file"); });
 		if (await failed.play("missing.wav")) throw new Error("Rejected playback must fall back");
 		return { clips: manifest.clips.length, realPlayback: true, lifecycle: true };
-	}), { clips: 320, realPlayback: true, lifecycle: true });
+	}), { clips: 346, realPlayback: true, lifecycle: true });
 
 	await run(() => {
 		testApp.getInteractionManager()._dialogueAudio.getClip = () => undefined;
@@ -181,7 +178,7 @@ try {
 	const conversationDone = 'testApp.getSimulationSnapshot().currentStepId === "hand-hygiene-before-measurement"';
 	while (!await evaluate(conversationDone)) {
 		await waitFor(`pendingSpeech.length === 1 || ${conversationDone}`);
-		if (await evaluate('testApp.getSimulationSnapshot().currentStepId === "explain-and-rest" && spokenLines.length === 7')) {
+		if (await evaluate('testApp.getSimulationSnapshot().currentStepId === "explain-and-rest" && spokenLines.length === 11')) {
 			assert.deepEqual(await run(() => {
 				const manager = testApp.getInteractionManager();
 				const scene = testApp._scene;
@@ -222,7 +219,7 @@ try {
 		"The skip-notice timeout must not replace the next task with the dialogue prompt");
 	assert.match(await evaluate('document.querySelector("#step-guidance-hud").innerText'), /higienize|higienização/i);
 	assert.equal(await evaluate('testApp.getSimulationSnapshot().currentStepId'), 'hand-hygiene-before-measurement');
-	assert.equal(await evaluate('spokenLines.length'), 7);
+	assert.equal(await evaluate('spokenLines.length'), 11);
 	assert.equal(await evaluate('testApp.getSimulationSnapshot().communicationRecords["identify-patient"].timing'), 'ideal');
 	await run(() => {
 		testApp.resetSession("tutorial");
@@ -298,10 +295,17 @@ try {
 		for (let i = 0; i < 15 && testApp.getSimulationSnapshot().currentStepId !== "identify-patient"; i++) manager.executeActiveActionFromScene();
 	});
 	await waitFor('testApp.getSimulationSnapshot().currentStepId === "hand-hygiene-before-measurement"');
-	assert.equal(await evaluate('fixedFallbackCalls'), 0, "All seven initial phrases must use bundled recordings");
+	assert.equal(await evaluate('fixedFallbackCalls'), 0, "All initial phrases must use bundled recordings");
 	const sequence = await run(async () => {
 		const { default: phrases } = await import("/src/interaction/dialoguePhrases.json");
-		return { actual: recordedLines, expected: [phrases["identification-professional"], "Paciente: Meu nome é Ana e nasci em 1980-05-12.", phrases["readiness-professional"], phrases["readiness-patient"], phrases["explanation-professional"], phrases["explanation-patient"], phrases["rest-narrator"]] };
+		const { naturalProfessional, naturalPatient } = await import("/src/interaction/dialogueNatural.ts");
+		return { actual: recordedLines, expected: [
+			naturalProfessional.identification, "Paciente: Claro. Meu nome é Ana. Nasci em 1980-05-12.",
+			naturalProfessional.bladder, naturalPatient.bladder,
+			naturalProfessional.exercise, naturalPatient.exercise,
+			naturalProfessional.intake, naturalPatient.intake,
+			naturalProfessional.explanation, naturalPatient.explanation, phrases["rest-narrator"],
+		] };
 	});
 	assert.deepEqual(sequence.actual, sequence.expected);
 
@@ -331,7 +335,7 @@ try {
 		assert.equal(result.fallback, 0, "Results must not depend on browser speech");
 		assert.equal(result.lines.length, 2);
 		assert.ok(result.lines[0].startsWith(`Profissional: Sua pressão medida foi ${result.systolic} por `));
-		assert.equal(result.lines[1], id === "ana-standard" ? "Paciente: Obrigada por me informar o resultado." : "Paciente: Obrigado por me informar o resultado.");
+		assert.equal(result.lines[1], id === "ana-standard" ? "Paciente: Ah, entendi. Obrigada!" : "Paciente: Ah, entendi. Obrigado!");
 		assert.equal(result.lines[0].includes("sons persistiram"), id === "diego-persistent");
 	}
 	assert.deepEqual(errors, []);

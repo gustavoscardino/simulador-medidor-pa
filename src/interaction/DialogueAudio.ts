@@ -1,4 +1,5 @@
 import manifest from "../../assets/Audio/dialogue/manifest.json";
+import { naturalScriptVersion } from "./dialogueNatural";
 
 const files = import.meta.glob("../../assets/Audio/dialogue/*.wav", {
 	eager: true, query: "?url", import: "default",
@@ -18,7 +19,11 @@ export class DialogueAudio {
 		private _fetch: typeof fetch = (...args) => fetch(...args),
 	) {}
 
-	public getClip(text: string, profile: "female" | "male" = "male"): string | string[] | undefined {
+	public get hasNaturalPack(): boolean {
+		return "scriptVersion" in manifest && manifest.scriptVersion === naturalScriptVersion;
+	}
+
+	public getClip(text: string, profile = "male"): string | string[] | undefined {
 		const direct = this._clips.get(`${profile}:${text}`) ?? this._clips.get(`shared:${text}`);
 		if (direct) return direct;
 		const results = /^Profissional: Sua pressão medida foi (\d+) por (\d+) milímetros de mercúrio\.( Os sons persistiram até zero; o abafamento foi registrado\.)?$/.exec(text);
