@@ -28,7 +28,7 @@ export const clinicalLayout = {
 	/** Distance kept between the XR teleport floor and the walls. */
 	teleportWallMargin: 0.2,
 
-	spawn: { position: [-1.05, eyeHeight, -1.50] as Vec3, lookAt: [-1.60, 1.10, -1.40] as Vec3 },
+	spawn: { position: [-0.75, eyeHeight, -1.55] as Vec3, lookAt: [-1.60, 1.10, -1.68] as Vec3 },
 
 	stations: {
 		overview: { position: [0, eyeHeight, 0.5], lookAt: [-1.3, 1.1, -1.3], teleportPoint: [0, 0.5] },
@@ -52,13 +52,11 @@ export const clinicalLayout = {
 
 	/**
 	 * Alcohol 70% and cotton sit in the two free gaps of the supply tray (between the
-	 * sanitizer and the stethoscope, and in front of the sanitizer); the measuring tape
-	 * lies on the counter at the end of the supply table. X/Z in metres, heights from the surfaces.
+	 * sanitizer and the stethoscope, and in front of the sanitizer). X/Z in metres.
 	 */
 	supplyProps: {
 		alcohol: [-1.132, -1.95] as [number, number],
 		cotton: [-1.23, -1.785] as [number, number],
-		tape: { x: -0.34, z: -1.64, rotationY: -0.25 },
 	},
 
 	chair: { position: [-1.15, 0.02, -1.25] as Vec3, rotationY: Math.PI / 2, scale: 0.035 },

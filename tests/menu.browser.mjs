@@ -75,8 +75,8 @@ try {
 		const target = manager._resolveTargetPosition('hygiene-station');
 		return { target: target.asArray(), center: [(bounds.min.x + bounds.max.x) / 2, (bounds.min.z + bounds.max.z) / 2], top: bounds.max.y };
 	})()`);
-	assert.ok(Math.hypot(hygieneArrow.target[0] - hygieneArrow.center[0], hygieneArrow.target[2] - hygieneArrow.center[1]) < 0.20,
-		"Hygiene arrow should sit beside the dispenser within easy visual association");
+	assert.ok(Math.hypot(hygieneArrow.target[0] - hygieneArrow.center[0], hygieneArrow.target[2] - hygieneArrow.center[1]) < 0.01,
+		"Hygiene arrow should be centered over the dispenser from every viewpoint");
 	assert.ok(hygieneArrow.target[1] > hygieneArrow.top, "Hygiene arrow tip must clear the sanitizer mesh");
 	assert.equal(await evaluate("testApp._scene.getTransformNodeByName('target-indicator-arrow-root').isEnabled()"), true,
 		"Guided preparation steps must display their target arrow");

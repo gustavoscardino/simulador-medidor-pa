@@ -12,7 +12,7 @@ export interface PatientDressing {
 	dress(): Mesh[];
 }
 
-const colors = { shirt: "#1c2b5e", jeans: "#46608f", shoes: "#1f1f23" };
+const colors = { shirt: "#293c55", jeans: "#3e5165", shoes: "#272a2f" };
 
 function findBody(patient: TransformNode): Mesh | undefined {
 	return patient.getChildMeshes().find((mesh): mesh is Mesh => mesh instanceof Mesh && mesh.getTotalVertices() === MANNEQUIN_VERTEX_COUNT);
@@ -47,11 +47,16 @@ function material(scene: Scene, name: string, hex: string): StandardMaterial {
 	return result;
 }
 
-function buildShells(scene: Scene, body: Mesh, plan: PatientClothingPlan, normals: Float32Array): Mesh[] {
+function buildShells(scene: Scene, body: Mesh, plan: PatientClothingPlan, originalNormals: Float32Array): Mesh[] {
 	const positions = body.getVerticesData(VertexBuffer.PositionKind);
 	const indices = body.getIndices();
 	if (!positions || !indices) return [];
 	const triangles = assignClothingTriangles(indices, plan.regions);
+	const normals = Array.from(positions, () => 0);
+	VertexData.ComputeNormals(positions, indices, normals);
+	// Match the imported outward winding after the measured arm is repositioned.
+	const alignment = normals.reduce((sum, value, index) => sum + value * originalNormals[index], 0);
+	const normalSign = alignment < 0 ? -1 : 1;
 	const { offsetM } = patientClothing;
 	const garments = [
 		{ name: "clothing-shirt", corners: triangles.shirt, color: colors.shirt, offset: (v: number) => (plan.rolledSleeve[v] ? offsetM.roll : offsetM.shirt) },
@@ -74,8 +79,8 @@ function buildShells(scene: Scene, body: Mesh, plan: PatientClothingPlan, normal
 				remap.set(corner, local);
 				const push = garment.offset(corner);
 				for (let axis = 0; axis < 3; axis++) {
-					shellPositions.push(positions[corner * 3 + axis] + normals[corner * 3 + axis] * push);
-					shellNormals.push(normals[corner * 3 + axis]);
+					shellPositions.push(positions[corner * 3 + axis] + normals[corner * 3 + axis] * normalSign * push);
+					shellNormals.push(normals[corner * 3 + axis] * normalSign);
 				}
 			}
 			shellIndices.push(local);

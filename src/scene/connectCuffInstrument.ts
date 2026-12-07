@@ -29,9 +29,10 @@ export function connectCuffInstrument(cuff: Mesh, instrument: TransformNode): Tr
 			const end = Vector3.TransformCoordinates(connections[index], connector.getWorldMatrix());
 			if (lastEnds[index] && Vector3.DistanceSquared(lastEnds[index], end) < 0.000001) continue;
 			const start = Vector3.TransformCoordinates(Vector3.FromArray(ports[index]), cuff.getWorldMatrix());
+			// Lead into the connector from the side instead of rising above the table.
 			const path = Curve3.CreateCubicBezier(
 				start, start.add(new Vector3(0.25, 0.14, index ? -0.015 : -0.04)),
-				end.add(new Vector3(-0.02, 0.10, index ? -0.02 : -0.04)), end, 40,
+				end.add(new Vector3(-0.12, 0, index ? -0.02 : -0.04)), end, 40,
 			).getPoints();
 			const tube = CreateTube(`fitted-cuff-hose-${index}`, {
 				path, radius: 0.003, tessellation: 10, cap: Mesh.CAP_ALL,

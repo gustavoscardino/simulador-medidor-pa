@@ -454,6 +454,10 @@ export class SimulationController {
 	 * deflation at 2 mmHg/s to react to the first beat or the returning radial pulse.
 	 */
 	private _withinTolerance(action: ActionDefinition, value: number): boolean {
+		if (action.rule === "diastolic") {
+			const reference = this._readingReference(action);
+			return value >= reference - 4 && value <= reference + 1;
+		}
 		const window = action.rule === "systolic" && ["first-sound-recorded", "pulse-reappearance-recorded"].includes(action.type)
 			? parameters.deflation.mmHgPerSecond * 2
 			: 2;

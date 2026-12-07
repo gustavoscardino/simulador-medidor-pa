@@ -234,12 +234,15 @@ test("inflation validates increments and deflation rate", () => {
 	assert.equal(context.controller.getSnapshot().instruments.cuffPressure, 140);
 	assert.equal(context.controller.dispatch({ type: "deflation-started", target: "cuff", value: 3 }).accepted, false);
 });
-test("confirmation must precede releasing air", () => {
+test("phase V records near silence, then confirmation requires a further drop before release", () => {
 	const context = setup();
-	until(context, "disappearance-confirmed");
+	until(context, "sound-disappearance-recorded");
+	const record = { type: "sound-disappearance-recorded", target: "gauge" };
+	assert.equal(context.controller.dispatch({ ...record, value: 62 }).accepted, true);
+	assert.ok(!context.controller.getSnapshot().attempts.at(-1).inaccurate);
 	assert.equal(context.controller.dispatch({ type: "remaining-air-released", target: "cuff", value: 0 }).accepted, false);
-	assert.equal(context.controller.dispatch({ type: "disappearance-confirmed", target: "stethoscope", value: 47 }).accepted, false);
-	assert.equal(context.controller.dispatch({ type: "disappearance-confirmed", target: "stethoscope", value: 46 }).accepted, true);
+	assert.equal(context.controller.dispatch({ type: "disappearance-confirmed", target: "stethoscope", value: 43 }).accepted, false);
+	assert.equal(context.controller.dispatch({ type: "disappearance-confirmed", target: "stethoscope", value: 42 }).accepted, true);
 });
 test("final documentation is mandatory and exact readings and metadata are validated", () => {
 	const context = setup();

@@ -1,6 +1,6 @@
 // Optional integration check against a running Vite server and an isolated Chrome
 // launched with --remote-debugging-port=9224 (override with INSTRUMENT_BROWSER_URL /
-// INSTRUMENT_APP_URL). Covers the alcohol/cotton/measuring-tape props and the
+// INSTRUMENT_APP_URL). Covers the alcohol and cotton props and the
 // stethoscope chestpiece on the cubital fossa.
 import assert from "node:assert/strict";
 
@@ -51,7 +51,7 @@ try {
 	await send("Page.navigate", { url: appUrl });
 	await waitFor("!!document.querySelector('#start-button')");
 	await run(async () => { window.testApp = (await import(document.querySelector('script[src*="/src/main.ts"]').src)).app; });
-	await evaluate("document.querySelector('#start-button').click()");
+	await evaluate("document.querySelector('#patient-select').value = 'ana-standard'; document.querySelector('#start-button').click()");
 	await waitFor("testApp.getSimulationSnapshot() !== null && !testApp._loading");
 	// Keep the learner away from the patient so the spoken conversation never starts by itself.
 	await run(() => {
@@ -59,7 +59,7 @@ try {
 		testApp.getInteractionManager()._dialogueAudio.getClip = () => undefined;
 	});
 
-	// --- Props exist, alcohol/cotton are the disinfection target, the tape is scenery.
+	// --- Props exist, alcohol/cotton are the disinfection target, the tape is absent.
 	assert.deepEqual(await run(() => {
 		const scene = testApp._scene;
 		const alcohol = scene.getMeshByName("alcohol-bottle-body");
@@ -73,11 +73,11 @@ try {
 		};
 		return {
 			alcohol: alcohol.metadata.logicalTarget, cotton: cotton.metadata.logicalTarget,
-			alcoholPickable: alcohol.isPickable, cottonPickable: cotton.isPickable, tapePickable: tape.isPickable,
+			alcoholPickable: alcohol.isPickable, cottonPickable: cotton.isPickable, tapePresent: Boolean(tape),
 			alcoholOnTray: inside(alcohol), cottonOnTray: inside(cotton),
-			labels: ["alcohol-bottle-label", "cotton-dish-label", "measuring-tape-ribbon"].every(name => !!scene.getMeshByName(name)),
+			labels: ["alcohol-bottle-label", "cotton-dish-label"].every(name => !!scene.getMeshByName(name)),
 		};
-	}), { alcohol: "disinfection-supplies", cotton: "disinfection-supplies", alcoholPickable: true, cottonPickable: true, tapePickable: false, alcoholOnTray: true, cottonOnTray: true, labels: true });
+	}), { alcohol: "disinfection-supplies", cotton: "disinfection-supplies", alcoholPickable: true, cottonPickable: true, tapePresent: false, alcoholOnTray: true, cottonOnTray: true, labels: true });
 
 	// --- Item 2 in two parts: soak the cotton, then wipe the chestpiece and the earpieces in order.
 	const state = () => evaluate("testApp.getSimulationSnapshot().currentStepId + ':' + testApp.getCurrentSimulationAction().type");
@@ -166,7 +166,7 @@ try {
 	assert.equal(await evaluate("testApp.getSimulationSnapshot().currentStepId"), "initial-hand-hygiene");
 
 	assert.deepEqual(errors, [], "no page exceptions");
-	console.log("Supply props check passed: alcohol/cotton as disinfection target, tape is scenery, chestpiece on the cubital fossa during auscultation, removal and reset, no page exceptions.");
+	console.log("Supply props check passed: alcohol/cotton as disinfection target, the tape is absent, chestpiece on the cubital fossa during auscultation, removal and reset, no page exceptions.");
 } finally {
 	socket.close();
 }

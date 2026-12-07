@@ -337,6 +337,7 @@ export class App {
 			gltfRoot.dispose();
 		}
 		officeRoot.scaling.scaleInPlace(clinicalLayout.officeScale);
+		scene.getMeshByName("Poster_blinn1_0")?.setEnabled(false);
 
 		// Enable collisions on room shell, counter, and table
 		const officeShell = scene.getMeshByName("DoctorsOffice_blinn1_0") as Mesh | null;
@@ -525,12 +526,8 @@ export class App {
 		this._placeModelOnSurface(stethoscope, new Vector3(supplyPositions.stethoscope[0], trayTopY, supplyPositions.stethoscope[1]), "stethoscope");
 		this._placeModelOnSurface(sanitizer, new Vector3(supplyPositions.sanitizer[0], desktopY, supplyPositions.sanitizer[1]), "hygiene-station");
 
-		// Alcohol 70% and cotton for the stethoscope, and the measuring tape on the counter.
-		counter?.computeWorldMatrix(true);
-		buildSupplyProps(scene, {
-			trayTopY,
-			counterTopY: counter?.getBoundingInfo().boundingBox.maximumWorld.y ?? desktopY,
-		});
+		// Alcohol 70% and cotton for the stethoscope.
+		buildSupplyProps(scene, trayTopY);
 
 		// Ground plane for WebXR floor teleportation
 		const ground = CreateGround("ground", { width: 10, height: 10 }, scene);

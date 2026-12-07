@@ -4,7 +4,6 @@ import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
 import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
 import { CreatePlane } from "@babylonjs/core/Meshes/Builders/planeBuilder";
-import { CreateGround } from "@babylonjs/core/Meshes/Builders/groundBuilder";
 import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
@@ -13,7 +12,6 @@ import { clinicalLayout } from "./clinicalLayout";
 export interface SupplyProps {
 	alcohol: TransformNode;
 	cotton: TransformNode;
-	tape: TransformNode;
 }
 
 function solid(scene: Scene, name: string, hex: string, specular = 0.08): StandardMaterial {
@@ -43,19 +41,15 @@ function labelPlane(scene: Scene, name: string, width: number, height: number, d
 
 /**
  * Small visual props from the checklist: the 70% alcohol bottle and cotton
- * used to disinfect the stethoscope (item 2), and the measuring tape used to
- * size the cuff (item 9, a pre-established step in this simulator). The
- * alcohol and cotton are taken first, then wiped on the stethoscope; the tape is
- * scenery and is never pickable, so touching it cannot count as a wrong action.
+ * used to soak the cotton before wiping the stethoscope (item 2).
  */
-export function buildSupplyProps(scene: Scene, surfaces: { trayTopY: number; counterTopY: number }): SupplyProps {
-	const { alcohol: alcoholSpot, cotton: cottonSpot, tape: tapeSpot } = clinicalLayout.supplyProps;
-	// Their own target: soaking the cotton is the first half of item 2, not the stethoscope itself.
+export function buildSupplyProps(scene: Scene, trayTopY: number): SupplyProps {
+	const { alcohol: alcoholSpot, cotton: cottonSpot } = clinicalLayout.supplyProps;
 	const disinfection = { assetId: "disinfection-supplies", logicalTarget: "disinfection-supplies" };
 
 	// --- Alcohol 70%: white bottle, blue flip cap, printed label.
 	const alcohol = new TransformNode("alcohol-bottle-root", scene);
-	alcohol.position.set(alcoholSpot[0], surfaces.trayTopY, alcoholSpot[1]);
+	alcohol.position.set(alcoholSpot[0], trayTopY, alcoholSpot[1]);
 	const bottleMaterial = solid(scene, "alcohol-bottle-material", "#f1f5f4", 0.25);
 	const body = CreateCylinder("alcohol-bottle-body", { diameter: 0.044, height: 0.105, tessellation: 24 }, scene);
 	body.parent = alcohol;
@@ -87,7 +81,7 @@ export function buildSupplyProps(scene: Scene, surfaces: { trayTopY: number; cou
 
 	// --- Cotton: white dish holding a mound of cotton balls.
 	const cotton = new TransformNode("cotton-dish-root", scene);
-	cotton.position.set(cottonSpot[0], surfaces.trayTopY, cottonSpot[1]);
+	cotton.position.set(cottonSpot[0], trayTopY, cottonSpot[1]);
 	const dish = CreateCylinder("cotton-dish-body", { diameterTop: 0.066, diameterBottom: 0.05, height: 0.016, tessellation: 28 }, scene);
 	dish.parent = cotton;
 	dish.position.y = 0.008;
@@ -122,42 +116,5 @@ export function buildSupplyProps(scene: Scene, surfaces: { trayTopY: number; cou
 		}
 	}
 
-	// --- Measuring tape: yellow coil with an extended centimetre ribbon, on the counter.
-	const tape = new TransformNode("measuring-tape-root", scene);
-	tape.position.set(tapeSpot.x, surfaces.counterTopY, tapeSpot.z);
-	tape.rotation.y = tapeSpot.rotationY;
-	const coil = CreateCylinder("measuring-tape-coil", { diameter: 0.075, height: 0.014, tessellation: 36 }, scene);
-	coil.parent = tape;
-	coil.position.y = 0.007;
-	coil.material = solid(scene, "measuring-tape-case-material", "#f2c40f", 0.2);
-	const hub = CreateCylinder("measuring-tape-hub", { diameter: 0.026, height: 0.003, tessellation: 24 }, scene);
-	hub.parent = tape;
-	hub.position.y = 0.0155;
-	hub.material = solid(scene, "measuring-tape-hub-material", "#3a3d40");
-	const ribbon = CreateGround("measuring-tape-ribbon", { width: 0.2, height: 0.014 }, scene);
-	ribbon.parent = tape;
-	ribbon.position.set(0.137, 0.0012, 0.012);
-	// Zero sits at the free tip and the numbers grow toward the case, readable from the learner's side.
-	ribbon.rotation.y = Math.PI;
-	const ribbonTexture = new DynamicTexture("measuring-tape-ribbon-texture", { width: 1024, height: 72 }, scene, false);
-	const ribbonContext = ribbonTexture.getContext() as unknown as CanvasRenderingContext2D;
-	ribbonContext.fillStyle = "#f6efc2";
-	ribbonContext.fillRect(0, 0, 1024, 72);
-	ribbonContext.fillStyle = "#1d1d1d";
-	ribbonContext.font = "bold 22px Arial";
-	ribbonContext.textAlign = "center";
-	for (let cm = 0; cm <= 20; cm++) {
-		const x = 12 + cm * 50;
-		ribbonContext.fillRect(x, 0, 2, cm % 5 === 0 ? 30 : 18);
-		if (cm % 5 === 0) ribbonContext.fillText(String(cm), x, 56);
-	}
-	ribbonTexture.update();
-	const ribbonMaterial = new StandardMaterial("measuring-tape-ribbon-material", scene);
-	ribbonMaterial.diffuseTexture = ribbonTexture;
-	ribbonMaterial.emissiveColor = new Color3(0.4, 0.4, 0.4);
-	ribbonMaterial.specularColor.setAll(0);
-	ribbon.material = ribbonMaterial;
-	for (const mesh of tape.getChildMeshes()) mesh.isPickable = false;
-
-	return { alcohol, cotton, tape };
+	return { alcohol, cotton };
 }

@@ -150,6 +150,7 @@ export class InteractionManager {
 	private _handInstruments: HandInstruments | null = null;
 	private _xrDialogueTargets: Mesh[] = [];
 	private _xrDialogueSkipTarget: Mesh | null = null;
+	private readonly _skipTouches = new Set<string>();
 	private _dialogueTriggerRoot: TransformNode | null = null;
 	private _dialogueTriggerMesh: Mesh | null = null;
 	private _guidanceCard: HTMLElement | null = null;
@@ -334,11 +335,6 @@ export class InteractionManager {
 		foot.position.y = 0.025 - center.y;
 		foot.material = material;
 		foot.isPickable = false;
-		const readoutPost = CreateCylinder("measurement-readout-post", { diameter: 0.018, height: 0.276 }, this._scene);
-		readoutPost.parent = stand;
-		readoutPost.position.set(0, 0.138, -0.10);
-		readoutPost.material = material;
-		readoutPost.isPickable = false;
 		this._measurementStand = stand;
 		this._sphygmomanometerPositioned = true;
 		this._instrumentControls = splitSphygmomanometer(sphygmomanometer);
@@ -363,6 +359,19 @@ export class InteractionManager {
 		} else this._handPoints.delete(frame.handId);
 		this._updateTouchHold(frame);
 		this._updateBoardPoke(frame);
+		const target = this._xrDialogueSkipTarget;
+		if (frame.gesture.tracked && frame.indexTip && target) {
+			const tip = Vector3.TransformCoordinates(frame.indexTip, target.computeWorldMatrix(true).clone().invert());
+			const inside = Math.abs(tip.x) <= 0.071 && Math.abs(tip.y) <= 0.017;
+			if (target.isEnabled() && inside && Math.abs(tip.z) <= 0.018 && frame.indexExtended && !this._skipTouches.has(frame.handId)) {
+				this._skipTouches.add(frame.handId);
+				this._skipSpokenLine();
+				return true;
+			}
+			if (!inside || Math.abs(tip.z) > 0.035) this._skipTouches.delete(frame.handId);
+		} else if (!frame.gesture.tracked) {
+			this._skipTouches.delete(frame.handId);
+		}
 		return this._handInstruments?.update(frame) ?? false;
 	}
 
@@ -372,6 +381,7 @@ export class InteractionManager {
 		this._boardHoverByHand.delete(handId);
 		this._refreshBoardHover();
 		if (this._touchHold?.handId === handId) this._cancelTouchHold();
+		this._skipTouches.delete(handId);
 		this._handInstruments?.handLost(handId);
 	}
 
@@ -864,7 +874,7 @@ export class InteractionManager {
 
 			if (this._arrowRoot) {
 				Vector3.LerpToRef(this._arrowRoot.position, this._targetLerpPosition, 0.12, this._arrowRoot.position);
-				this._arrowRoot.position.y = this._targetLerpPosition.y + Math.sin(time) * 0.04;
+				this._arrowRoot.position.y = this._targetLerpPosition.y + Math.sin(time) * 0.04 * this._arrowRoot.scaling.y;
 				this._arrowRoot.rotation.y += 0.02;
 			}
 
@@ -1138,10 +1148,9 @@ export class InteractionManager {
 		closeTarget.metadata = { logicalTarget: "dialogue-close" };
 		this._xrDialogueTargets.push(closeTarget);
 
-		const skipTarget = CreatePlane("xr-dialogue-skip-target", { width: 0.20, height: 0.045 }, this._scene);
+		const skipTarget = CreatePlane("xr-dialogue-skip-target", { width: 0.14, height: 0.034 }, this._scene);
 		skipTarget.parent = slateRoot;
-		skipTarget.position.set(0.345 * 0.7, -0.225 * 0.7, -0.003);
-		skipTarget.scaling.setAll(0.7);
+		skipTarget.position.set((884 / 1024 - 0.5) * 0.95 * 0.7, (0.5 - 486 / 512) * 0.50 * 0.7, -0.003);
 		skipTarget.material = targetMaterial;
 		skipTarget.isPickable = true;
 		skipTarget.metadata = { logicalTarget: "spoken-dialogue-skip" };
@@ -1340,17 +1349,7 @@ export class InteractionManager {
 		switch (targetKey) {
 			case "hygiene-station": {
 				const sanitizer = this._scene.getTransformNodeByName("sanitizer-root");
-				if (sanitizer) {
-					const target = aboveVisibleBounds(sanitizer, 0.06);
-					const camera = this._scene.activeCamera;
-					if (camera) {
-						const viewRight = camera.getDirection(Vector3.Right());
-						viewRight.y = 0;
-						if (viewRight.lengthSquared() > 0.001) target.addInPlace(viewRight.normalize().scale(0.18));
-					}
-					target.y -= 0.04;
-					return target;
-				}
+				if (sanitizer) return aboveVisibleBounds(sanitizer, 0.035);
 				const soap = this._scene.getMeshByName("Soap_blinn1_0");
 				if (soap) return aboveVisibleBounds(soap, 0.06);
 				break;
@@ -2352,11 +2351,11 @@ export class InteractionManager {
 			case "estimation-air-released": return "Liberar todo o ar";
 			case "remaining-air-released": return "Liberar o ar restante";
 			case "regular-beats-confirmed": return "Confirmar batidas regulares";
-			case "disappearance-confirmed": return "Confirmar desaparecimento dos sons";
+			case "disappearance-confirmed": return "Confirmar após 20–30 mmHg";
 			case "sounds-at-zero-confirmed": return "Confirmar sons até zero";
 			case "pulse-reappearance-recorded": return "Registrar estimativa sistólica";
 			case "first-sound-recorded": return "Registrar primeiro som";
-			case "sound-disappearance-recorded": return "Registrar pressão diastólica";
+			case "sound-disappearance-recorded": return "Registrar diastólica (fim do som)";
 			case "muffling-recorded": return "Registrar pressão de abafamento";
 			default: return null;
 		}

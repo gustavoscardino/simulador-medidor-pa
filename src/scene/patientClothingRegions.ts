@@ -35,13 +35,13 @@ export const patientClothing = {
 	 * The measured right arm has the sleeve pulled up. The fitted cuff is centred
 	 * near z 0.78 and is 13 cm tall, so its top edge reaches about z 0.85.
 	 */
-	rightSleeveEdgeZ: 0.9,
+	rightSleeveEdgeZ: 0.86,
 	/** Sleeve vertices below this height on the rolled right sleeve form a thicker roll. */
 	rollTopZ: 0.95,
 	/** Vertices on the left side whose mirror image lies this close to a right-arm vertex are left-arm. */
 	mirrorToleranceM: 0.008,
 	/** Outward offset of each cloth shell along vertex normals, in metres. */
-	offsetM: { shirt: 0.006, jeans: 0.006, shoes: 0.008, roll: 0.011 },
+	offsetM: { shirt: 0.006, jeans: 0.006, shoes: 0.008, roll: 0.008 },
 	/** Jeans stay flush with the surface where the hands rest on the thighs. */
 	handContactM: { flush: 0.012, full: 0.04 },
 } as const;
