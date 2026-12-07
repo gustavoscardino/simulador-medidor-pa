@@ -428,7 +428,11 @@ export class SimulationController {
 				// Keep listening 20–30 mmHg below the diastolic the learner recorded.
 				const recorded = this._state.observations["identify-diastolic:sound-disappearance-recorded"];
 				const diastolic = typeof recorded === "number" ? recorded : config.pressure.diastolic;
-				return numeric && diastolic - value >= parameters.confirmation.minDrop && diastolic - value <= parameters.confirmation.maxDrop;
+				// An extremely late reading can leave less than 20 mmHg to deflate.
+				// Let the learner finish at zero so the debrief can score the error.
+				const minPressure = Math.max(0, diastolic - parameters.confirmation.maxDrop);
+				const maxPressure = Math.max(0, diastolic - parameters.confirmation.minDrop);
+				return numeric && value >= minPressure && value <= maxPressure;
 			}
 			case "readings": return this._validReadings(value);
 			case "documentation": {
@@ -454,10 +458,6 @@ export class SimulationController {
 	 * deflation at 2 mmHg/s to react to the first beat or the returning radial pulse.
 	 */
 	private _withinTolerance(action: ActionDefinition, value: number): boolean {
-		if (action.rule === "diastolic") {
-			const reference = this._readingReference(action);
-			return value >= reference - 4 && value <= reference + 1;
-		}
 		const tolerance = readingTolerance;
 		const window = action.type === "pulse-reappearance-recorded" ? tolerance.estimateMmHg
 			: action.type === "first-sound-recorded" ? tolerance.systolicMmHg

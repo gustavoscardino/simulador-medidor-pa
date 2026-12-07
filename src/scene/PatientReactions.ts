@@ -44,7 +44,7 @@ export class PatientReactions {
 
 	public constructor(private _scene: Scene) {
 		const patient = _scene.getTransformNodeByName("patient-root");
-		const body = patient?.getChildMeshes().find((mesh): mesh is Mesh => mesh instanceof Mesh && mesh.getTotalVertices() === MANNEQUIN_VERTEX_COUNT);
+		const body = patient?.getChildMeshes().find((mesh): mesh is Mesh => mesh instanceof Mesh && (mesh.metadata?.patientBody || mesh.getTotalVertices() === MANNEQUIN_VERTEX_COUNT));
 		const positions = body?.getVerticesData(VertexBuffer.PositionKind);
 		if (!body || !positions || body.morphTargetManager) return;
 		this._body = body;
@@ -62,16 +62,10 @@ export class PatientReactions {
 		this._pivot.set(neckX / neckCount, neckY / neckCount, patientClothing.neckZ);
 		const torsoCenterY = torsoY / torsoCount;
 
-		const shirt = body.getChildMeshes(true).find((mesh): mesh is Mesh => mesh instanceof Mesh && mesh.name === "clothing-shirt");
-		for (const mesh of [body, shirt]) {
-			if (!mesh) continue;
-			const source = mesh === body ? positions : mesh.getVerticesData(VertexBuffer.PositionKind);
-			if (!source) continue;
-			this._meshes.push(this._buildTargets(mesh, source, mesh === body, torsoCenterY));
-		}
+		this._meshes.push(this._buildTargets(body, positions, torsoCenterY));
 	}
 
-	private _buildTargets(mesh: Mesh, source: ArrayLike<number>, isBody: boolean, torsoCenterY: number): MorphedMesh {
+	private _buildTargets(mesh: Mesh, source: ArrayLike<number>, torsoCenterY: number): MorphedMesh {
 		const count = source.length / 3;
 		const breath = new Float32Array(source.length);
 		const left = new Float32Array(source.length);
@@ -80,7 +74,7 @@ export class PatientReactions {
 		for (let v = 0; v < count; v++) {
 			const i = v * 3;
 			const x = source[i], y = source[i + 1], z = source[i + 2];
-			const fixedArm = isBody && isRightArmVertex(v);
+			const fixedArm = v >= MANNEQUIN_VERTEX_COUNT || isRightArmVertex(v);
 			// Chest: front of the torso between the waist and the collarbones, away from both arms.
 			const chest = fixedArm ? 0 : smoothstep(0.62, 0.8, z) * (1 - smoothstep(0.92, patientClothing.neckZ, z))
 				* (1 - smoothstep(0.07, 0.12, Math.abs(x))) * Math.min(1, Math.max(0, (torsoCenterY - y) / 0.08));

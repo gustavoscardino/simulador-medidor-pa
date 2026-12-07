@@ -17,7 +17,8 @@ export const rightArmJoints = {
 	hand: [-0.15, -0.24, 0.505] as Vec,
 	/** The same displacements the earlier pose applied, so the arm lands on the same armrest spot. */
 	elbowTarget: [-0.41, 0.065, 0.75] as Vec,
-	handTarget: [-0.385, -0.23, 0.77] as Vec,
+	// The wrist and palm need more lift than the elbow to rest on the pad.
+	handTarget: [-0.385, -0.23, 0.818] as Vec,
 };
 
 /** Joint blend zones, by original height: rotation fades in below the shoulder and switches to the forearm across the elbow. */

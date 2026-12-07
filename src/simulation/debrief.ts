@@ -52,10 +52,11 @@ export interface DebriefReport {
 	readiness: ReadinessAssessment;
 }
 
-// Scoring policy (formative, not clinically validated): each physical step is
-// worth one point, losing half a point per rejected attempt or reading recorded
-// outside its tolerance; communication loses 25 points per omitted topic and 10 per
-// mistimed one. How the three parts weigh in the total is set below.
+// Scoring policy (formative, not clinically validated): each rejected attempt or
+// inaccurate reading costs half a physical-step credit. Penalties accumulate
+// across the whole procedure, so repeating an error keeps lowering the score.
+// Communication loses 25 points per omitted topic and 10 per mistimed one.
+// How the three parts weigh in the total is set below.
 const errorPenalty = 0.5;
 // Measurement accuracy: a reading within its tolerance is worth 100 points and loses 5 per
 // mmHg beyond it (0 at 20 mmHg beyond); an unrecorded reading is worth 0. The systolic and
@@ -105,7 +106,8 @@ export function buildDebrief(session: SessionState): DebriefReport {
 			lastFeedback: rejected.at(-1)?.feedback ?? "",
 		};
 	});
-	const credit = assessments.reduce((sum, step) => sum + Math.max(0, 1 - errorPenalty * step.errors), 0);
+	const totalErrors = assessments.reduce((sum, step) => sum + step.errors, 0);
+	const credit = Math.max(0, assessments.length - errorPenalty * totalErrors);
 	const physicalScore = assessments.length ? Math.round((credit / assessments.length) * 100) : 0;
 
 	const communication = CONVERSATION_STEP_IDS

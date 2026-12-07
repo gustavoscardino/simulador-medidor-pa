@@ -149,12 +149,12 @@ try {
 	assert.equal(await evaluate('!!document.querySelector("#hud-open-dialogue-btn")'), false);
 	await run(() => {
 		const camera = testApp._scene.activeCamera;
-		const patient = testApp._scene.getTransformNodeByName("patient-root");
-		const bounds = patient.getHierarchyBoundingVectors(true);
-		const center = bounds.min.add(bounds.max).scale(0.5);
-		// A natural front approach more than 65 cm from the old station waypoint.
-		camera.position.set(center.x, 1.6, center.z + 0.85);
-		camera.setTarget(camera.position.add(camera.getForwardRay().direction.scale(-1)));
+		// Normal patient station distance, close enough to talk but far enough to see
+		// the complete patient and the fixed skip card above the head. Face away in the
+		// same step: the spawn already faces the patient, and the render loop would start
+		// the conversation before a later rotation.
+		camera.rotation.set(0, 0, 0);
+		camera.position.set(-0.65, 1.65, -0.45);
 	});
 	await new Promise(resolve => setTimeout(resolve, 250));
 	await run(() => {
@@ -166,7 +166,9 @@ try {
 	await run(() => {
 		const patient = testApp._scene.getTransformNodeByName("patient-root");
 		const bounds = patient.getHierarchyBoundingVectors(true);
-		testApp._scene.activeCamera.setTarget(bounds.min.add(bounds.max).scale(0.5));
+		const headView = bounds.min.add(bounds.max).scale(0.5);
+		headView.y = bounds.max.y - 0.02;
+		testApp._scene.activeCamera.setTarget(headView);
 	});
 	await waitFor('pendingSpeech.length === 1');
 	await new Promise(resolve => setTimeout(resolve, 500));
@@ -180,13 +182,42 @@ try {
 	while (!await evaluate(conversationDone)) {
 		await waitFor(`pendingSpeech.length === 1 || ${conversationDone}`);
 		if (await evaluate('testApp.getSimulationSnapshot().currentStepId === "explain-and-rest" && spokenLines.length === 7')) {
-			await evaluate('document.querySelector("#step-guidance-hud button[aria-label=\\"Pular fala atual e continuar a conversa\\"]").click()');
+			assert.deepEqual(await run(() => {
+				const manager = testApp.getInteractionManager();
+				const scene = testApp._scene;
+				const target = scene.getMeshByName("xr-dialogue-skip-target");
+				const root = scene.getTransformNodeByName("xr-dialogue-skip-root");
+				if (!target || !root || !root.isEnabled()) throw new Error("World-space skip box is not visible");
+				const fixedPosition = root.position.clone();
+				const originalYaw = root.rotation.y;
+				const patientBounds = scene.getTransformNodeByName("patient-root").getHierarchyBoundingVectors(true);
+				const abovePatient = root.position.y > patientBounds.max.y;
+				const camera = scene.activeCamera;
+				const originalCameraPosition = camera.position.clone();
+				camera.position.x += 0.2;
+				manager._updateSpokenDialogue();
+				const staysAbovePatient = root.position.equals(fixedPosition);
+				const facesLearner = Math.abs(root.rotation.y - originalYaw) > 0.05;
+				const towardCamera = camera.globalPosition.subtract(fixedPosition);
+				const expectedYaw = Math.atan2(-towardCamera.x, -towardCamera.z);
+				const readableSideFacesLearner = Math.abs(Math.atan2(Math.sin(root.rotation.y - expectedYaw), Math.cos(root.rotation.y - expectedYaw))) < 0.01;
+				camera.position.copyFrom(originalCameraPosition);
+				manager._updateSpokenDialogue();
+				const point = target.getAbsolutePosition().clone();
+				const gesture = { tracked: true, grab: false, tight: false, relaxed: true, open: true };
+				const frame = { handId: "skip-pointer", wrist: null, palm: point, indexTip: point, indexExtended: true, gesture, now: performance.now() };
+				const firstTouch = manager.handleInstrumentHandFrame(frame);
+				const repeatedTouch = manager.handleInstrumentHandFrame(frame);
+				return { abovePatient, staysAbovePatient, facesLearner, readableSideFacesLearner, firstTouch, repeatedTouch, skipPending: manager._spokenSkipPending };
+			}), { abovePatient: true, staysAbovePatient: true, facesLearner: true, readableSideFacesLearner: true, firstTouch: true, repeatedTouch: false, skipPending: true });
 		} else {
 			await run(() => pendingSpeech.shift()?.onend?.());
 		}
 	}
 	await waitFor('testApp.getSimulationSnapshot().currentStepId === "hand-hygiene-before-measurement"');
 	await new Promise(resolve => setTimeout(resolve, 2100));
+	assert.equal(await evaluate('testApp._scene.getTransformNodeByName("xr-dialogue-skip-root").isEnabled()'), false,
+		"The world-space skip card must disappear after the spoken dialogue ends");
 	assert.equal(await evaluate('document.querySelector("#step-guidance-hud").classList.contains("spoken-dialogue-hud")'), false,
 		"The skip-notice timeout must not replace the next task with the dialogue prompt");
 	assert.match(await evaluate('document.querySelector("#step-guidance-hud").innerText'), /higienize|higienização/i);

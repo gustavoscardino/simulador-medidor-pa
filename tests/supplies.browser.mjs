@@ -128,7 +128,7 @@ try {
 		const scene = testApp._scene;
 		const root = scene.getTransformNodeByName("stethoscope-chestpiece-root");
 		const cuff = scene.getMeshByName("fitted-cuff-sleeve");
-		const body = scene.meshes.find(mesh => mesh.name.startsWith("patient_") && mesh.getTotalVertices() === 1464);
+		const body = scene.meshes.find(mesh => mesh.metadata?.patientBody);
 		cuff.computeWorldMatrix(true);
 		const cuffCenter = cuff.getAbsolutePosition();
 		const down = new root.position.constructor(0, -1, 0);
