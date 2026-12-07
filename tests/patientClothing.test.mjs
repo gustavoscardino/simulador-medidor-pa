@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 
 const output = mkdtempSync(join(tmpdir(), "bp-patient-clothing-"));
 after(() => rmSync(output, { recursive: true, force: true }));
-execFileSync(process.execPath, ["node_modules/typescript/bin/tsc", "--ignoreConfig", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "bundler", "--strict", "--skipLibCheck", "--outDir", output, "src/scene/patientClothingRegions.ts"]);
+execFileSync(process.execPath, ["node_modules/typescript/bin/tsc", "--ignoreConfig", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "bundler", "--strict", "--skipLibCheck", "--outDir", output, "src/scene/patientClothingRegions.ts", "src/scene/patientArmPose.ts"]);
 writeFileSync(join(output, "package.json"), '{"type":"module"}');
 const clothing = await import(pathToFileURL(join(output, "patientClothingRegions.js")).href);
 const { planPatientClothing, assignClothingTriangles, patientClothing, clothingRegionCodes, armSideCodes, isRightArmVertex } = clothing;
@@ -90,4 +90,34 @@ test("jeans stay flush where the hand rests on the thigh and open up away from i
 	const values = [...new Set(shells.jeans)].map(v => plan.jeansClearance[v]);
 	assert.ok(values.some(value => value < 0.5), "some jeans vertices are pinned to the hand");
 	assert.ok(values.some(value => value === 1), "most jeans vertices carry the full cloth thickness");
+});
+
+test("the right arm is posed by rigid turns, keeping each limb's length and shape", async () => {
+	const { poseRightArmPositions, poseRightArmNormals, rightArmJoints } = await import(pathToFileURL(join(output, "patientArmPose.js")).href);
+	const posed = poseRightArmPositions(positions);
+	const at = (list, v) => [list[v * 3], list[v * 3 + 1], list[v * 3 + 2]];
+	const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+	// Only the right arm moves.
+	for (let v = 0; v < 1464; v++) {
+		if (!isRightArmVertex(v)) assert.deepEqual(at(posed, v), at(positions, v), `vertex ${v} outside the arm moved`);
+	}
+	// Within the upper arm (between the blends) and within the forearm, distances are kept: no shearing.
+	const upper = [...Array(1464).keys()].filter(v => isRightArmVertex(v) && z(v) < 0.86 && z(v) > 0.69);
+	const fore = [...Array(1464).keys()].filter(v => isRightArmVertex(v) && z(v) < 0.58);
+	for (const group of [upper, fore]) {
+		assert.ok(group.length > 10);
+		for (let i = 0; i < group.length; i += 3) for (let j = i + 1; j < group.length; j += 7) {
+			assert.ok(Math.abs(distance(at(posed, group[i]), at(posed, group[j])) - distance(at(positions, group[i]), at(positions, group[j]))) < 1e-4, "rigid limb");
+		}
+	}
+	// The cuff ring (vertices 1022…) keeps its cross-section, and the arm points at the planned elbow and hand.
+	const ring = [1022, 1023, 1028, 1038, 1039, 1040, 1041, 1042, 1045];
+	assert.ok(Math.abs(distance(at(posed, ring[0]), at(posed, ring[4])) - distance(at(positions, ring[0]), at(positions, ring[4]))) < 1e-4);
+	const direction = (a, b) => { const d = distance(a, b); return [(b[0] - a[0]) / d, (b[1] - a[1]) / d, (b[2] - a[2]) / d]; };
+	const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+	const centre = list => { const points = ring.map(v => at(list, v)); return [0, 1, 2].map(k => points.reduce((sum, p) => sum + p[k], 0) / points.length); };
+	assert.ok(dot(direction(rightArmJoints.shoulder, centre(posed)), direction(rightArmJoints.shoulder, rightArmJoints.elbowTarget)) > 0.99, "upper arm aims at the elbow target");
+	// Normals turn with the arm and stay unit length.
+	const normals = poseRightArmNormals(positions, positions.map((_, index) => (index % 3 === 2 ? 1 : 0)));
+	for (const v of upper) assert.ok(Math.abs(Math.hypot(...at(normals, v)) - 1) < 1e-6);
 });

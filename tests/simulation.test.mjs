@@ -313,7 +313,8 @@ test("debrief deducts rejected attempts from the step where they happened", () =
 test("debrief scores communication from omission and timing", () => {
 	const omitted = buildDebrief(finish(setup()));
 	assert.equal(omitted.communicationScore, 0);
-	assert.equal(omitted.totalScore, Math.round(omitted.physicalScore * 0.5));
+	assert.equal(omitted.measurementScore, 100);
+	assert.equal(omitted.totalScore, Math.round(omitted.physicalScore * 0.35 + 100 * 0.35));
 
 	const controller = new SimulationController(defaultConfig, new MockClock().now, true);
 	controller.dispatchLateralDialogue("identify-patient");
@@ -354,7 +355,8 @@ for (const patientCase of patientCases) {
 		const report = buildDebrief(session);
 		assert.equal(report.physicalScore, 100);
 		assert.equal(report.communicationScore, 0);
-		assert.equal(report.totalScore, 50);
+		assert.equal(report.measurementScore, 100);
+		assert.equal(report.totalScore, 70);
 		assert.equal(report.communication.length, 4);
 		assert.ok(report.communication.every(record => record.status === "omitted"));
 	});
@@ -596,4 +598,8 @@ test("readings far from the reference are recorded, flagged, scored and shown in
 	assert.ok(flagged.includes("identify-systolic") && flagged.includes("identify-diastolic"));
 	assert.match(report.stepsWithErrors.find(step => step.stepId === "identify-systolic").lastFeedback, /fora da tolerância/);
 	assert.ok(report.physicalScore < 100);
+	// Systolic 30 mmHg off (26 beyond its tolerance) scores 0; diastolic 20 off (18 beyond) scores 10.
+	assert.deepEqual(report.readings.points, { estimate: 100, systolic: 0, diastolic: 10 });
+	assert.equal(report.measurementScore, 24);
+	assert.equal(report.totalScore, Math.round(report.physicalScore * 0.35 + 24 * 0.35 + report.communicationScore * 0.3));
 });

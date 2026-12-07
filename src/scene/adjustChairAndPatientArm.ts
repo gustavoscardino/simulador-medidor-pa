@@ -70,90 +70,29 @@ export function raiseChairArmrest(chairRoot: TransformNode, deltaElevationY = 0.
 }
 
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
-import { MANNEQUIN_VERTEX_COUNT, RIGHT_ARM_FIRST_VERTEX, RIGHT_ARM_LAST_VERTEX, RIGHT_ARM_OUTER_VERTICES } from "./patientClothingRegions";
+import { poseRightArmPositions } from "./patientArmPose";
 
 /**
- * Re-poses the seated mannequin's right arm so that the forearm and hand
- * are supported horizontally on the elevated armrest at heart level.
- *
- * In sitting_mannequin.glb (1464 vertices), vertices 1003 through 1338 comprise
- * the entire right arm from upper arm/shoulder down to fingertips. The right leg
- * and pelvis (vertices 700-960) are completely separate in topology and are left
- * 100% untouched. All mesh triangles are fully preserved to keep the mannequin
- * watertight with smooth shading and zero holes or tearing.
+ * Re-poses the seated mannequin's right arm onto the elevated armrest at heart level.
+ * The upper arm turns about the shoulder and the forearm about the elbow (see
+ * patientArmPose.ts), so the limbs keep their shape. Only the right arm moves; every
+ * triangle is kept, so the mannequin stays watertight.
  */
 export function posePatientRightArm(patientRoot: TransformNode): void {
-	const childMeshes = patientRoot.getChildMeshes();
-	for (const mesh of childMeshes) {
+	for (const mesh of patientRoot.getChildMeshes()) {
 		if (!(mesh instanceof Mesh)) continue;
-		const pos = mesh.getVerticesData("position");
-		if (!pos) continue;
-
-		const origPos = Float32Array.from(pos);
-		const origIndices = mesh.getIndices();
-
-		// Displacement vectors from original resting-on-lap pose to elevated armrest pose
-		const dxElbow = -0.220;
-		const dyElbow = -0.010;
-		const dzElbow = +0.105;
-
-		const dxHand = -0.235;
-		const dyHand = +0.010;
-		const dzHand = +0.265;
-
-		let modified = false;
-
-		// Total vertices in mesh
-		const totalVerts = pos.length / 3;
-
-		// Outer shoulder / tricep vertices in sitting_mannequin.glb that connect seamlessly with the arm
-		const outerArmIndices = new Set(RIGHT_ARM_OUTER_VERTICES);
-
-		for (let v = 0; v < totalVerts; v++) {
-			// Restrict displacement strictly to the right arm vertex group (1003..1338) and outer deltoid/tricep.
-			// This prevents any accidental movement of thigh, knee, or torso geometry.
-			const isArm = (totalVerts === MANNEQUIN_VERTEX_COUNT)
-				? ((v >= RIGHT_ARM_FIRST_VERTEX && v <= RIGHT_ARM_LAST_VERTEX) || outerArmIndices.has(v))
-				: (origPos[v * 3] <= -0.11 && origPos[v * 3 + 2] >= 0.45 && origPos[v * 3 + 2] <= 1.05 && origPos[v * 3 + 1] >= -0.28);
-
-			if (!isArm) continue;
-			modified = true;
-
-			const i = v * 3;
-			const y = origPos[i + 1];
-			const z = origPos[i + 2];
-
-			if (z >= 0.64) {
-				// Upper arm: smooth blend from shoulder anchor (z ~ 0.98) down to elbow (z ~ 0.64)
-				const t = Math.max(0, Math.min(1, (0.98 - z) / (0.98 - 0.64)));
-				const w = t * t * (3 - 2 * t);
-				pos[i] += dxElbow * w;
-				pos[i + 1] += dyElbow * w;
-				pos[i + 2] += dzElbow * w;
-			} else {
-				// Forearm and hand: linear progression from elbow (y ~ 0.10) to hand (y ~ -0.24) resting on the pad
-				const s = Math.max(0, Math.min(1, (0.10 - y) / (0.10 - (-0.24))));
-				const dx = dxElbow + (dxHand - dxElbow) * s;
-				const dy = dyElbow + (dyHand - dyElbow) * s;
-				const dz = dzElbow + (dzHand - dzElbow) * s;
-
-				pos[i] += dx;
-				pos[i + 1] += dy;
-				pos[i + 2] += dz;
-			}
+		const original = mesh.getVerticesData("position");
+		const indices = mesh.getIndices();
+		if (!original) continue;
+		const posed = poseRightArmPositions(original);
+		if (posed.every((value, index) => value === original[index])) continue;
+		mesh.setVerticesData("position", posed);
+		// Recompute smooth vertex normals so lighting across the reposed arm is seamless.
+		if (indices) {
+			const normals = mesh.getVerticesData("normal") ?? new Float32Array(posed.length);
+			VertexData.ComputeNormals(posed, indices, normals);
+			mesh.setVerticesData("normal", normals);
 		}
-
-		if (modified) {
-			mesh.setVerticesData("position", pos);
-
-			// Recompute smooth vertex normals so lighting across the reposed arm is seamless
-			if (origIndices) {
-				const normals = mesh.getVerticesData("normal") ?? new Float32Array(pos.length);
-				VertexData.ComputeNormals(pos, origIndices, normals);
-				mesh.setVerticesData("normal", normals);
-			}
-
-			mesh.refreshBoundingInfo();
-		}
+		mesh.refreshBoundingInfo();
 	}
 }

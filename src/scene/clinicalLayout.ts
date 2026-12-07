@@ -25,10 +25,18 @@ export const clinicalLayout = {
 	/** Interior bounds: GLB walls on −X/−Z, added enclosure walls on +X/+Z. */
 	room: { minX: -2.45, maxX: 2.28, minZ: -2.52, maxZ: 2.40, height: 2.88 },
 
+	/**
+	 * Baseboard of the added +X/+Z walls, matching the GLB's own: 12 cm tall, 2 cm deep,
+	 * coloured from the uniform grey band of the office atlas (texture v 0.384–0.392).
+	 * The added walls' texture starts above that band (v 0.3935), on plain wall.
+	 */
+	baseboard: { height: 0.12, depth: 0.02, atlasUv: [0.2, 0.389] as [number, number], wallBottomV: 0.3935 },
+
 	/** Distance kept between the XR teleport floor and the walls. */
 	teleportWallMargin: 0.2,
 
-	spawn: { position: [-0.75, eyeHeight, -1.55] as Vec3, lookAt: [-1.60, 1.10, -1.68] as Vec3 },
+	/** Start near the middle of the room, a little toward the patient, facing them. */
+	spawn: { position: [-0.45, eyeHeight, -0.30] as Vec3, lookAt: [-1.75, 1.10, -1.10] as Vec3 },
 
 	stations: {
 		overview: { position: [0, eyeHeight, 0.5], lookAt: [-1.3, 1.1, -1.3], teleportPoint: [0, 0.5] },

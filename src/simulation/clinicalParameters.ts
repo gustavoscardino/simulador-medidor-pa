@@ -13,6 +13,14 @@ export const clinicalParameters = {
 	confirmation: { minDrop: 20, maxDrop: 30, source: `${pdfSource}, item 21` },
 } as const;
 
+/**
+ * Simulator policy, not from the PDF (kept out of clinicalParameters, which only holds
+ * checklist values): how far a recorded reading may be from the case reference. The
+ * systolic readings allow two seconds of deflation at 2 mmHg/s to react to the first
+ * beat or to the returning radial pulse.
+ */
+export const readingTolerance = { estimateMmHg: 4, systolicMmHg: 4, diastolicMmHg: 2 } as const;
+
 export const cuffs = [
 	{ id: "newborn", label: "Recém-nascido", min: 0, max: 6, width: 3, length: 6 },
 	{ id: "child", label: "Criança", min: 6, max: 15, width: 5, length: 15 },

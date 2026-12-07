@@ -387,6 +387,27 @@ Ten follow-ups from the interaction review, on branch `feat/interacoes-objetos-p
 
 **Validation:** `tests/interactions.browser.mjs` checks the ring is a child of the board, visible, and switches between palpable and absent around the systolic. Screenshots of both states (Ana, 60 and 130 mmHg) were inspected in Chromium 157 headless/SwiftShader. Not validated on a headset.
 
+## Patient arm, sleeve and cuff appearance (2026-12-07, B12/M05) — implemented; headset review pending
+
+**Reported:** the measured arm looked deformed, had no shirt sleeve, and the cuff looked too tight.
+
+**Causes:** the right arm was posed by translating vertices with blended offsets, which sheared the upper arm into a thin, flat bar; the mannequin's sleeve could only end on its coarse vertex rings (about 6 cm apart), leaving bare skin between the shoulder cap and the cuff; the cuff copied the skin 6 mm away in every direction, so it followed every bump of the sheared arm.
+
+**Implementation:**
+- `src/scene/patientArmPose.ts` (framework-free): the upper arm turns rigidly about the shoulder and the forearm about the elbow, aimed at the same elbow and hand positions as before, so the arm still rests on the armrest and the cuff, fossa and anchors keep their places. The shoulder and elbow blend smoothly; normals turn with the arm, so the clothing shells are offset away from the posed skin.
+- `buildFittedCuff.ts`: the cuff is a smooth oval band about 8 mm off the skin (the air bladder), smoothed around and along its width, with rounded hems at both edges. Rays that slip between arm and torso are discarded, so the band does not flare.
+- A rolled-up right sleeve (`clothing-sleeve-right` plus a roll at its hem) starts 1.2 cm above the cuff and slips under the shirt's shoulder; it stays when the cuff is removed. Clinically the sleeve sits above the cuff, never under it. The rolled band of the mannequin's own sleeve was shortened (`rollTopZ` 0.92).
+
+**Validation:** `npm test` (70; new test: only the right arm moves, upper arm and forearm keep their internal distances, the cuff ring keeps its cross-section, the upper arm aims at the planned elbow, posed normals stay unit length). Type check passes; `supplies` (chestpiece 8–16 cm below the cuff and on the skin), `instrument` (fitted cuff, hoses, removal, reset), `interactions` and `menu` browser checks pass. Screenshots from the front, side, above and the spawn were inspected (Chromium 157 headless/SwiftShader). **Remaining:** a small patch of skin under the armpit, where the torso shirt meets the inside of the arm, is still visible from some angles; covering it would put cloth under the cuff, which the clothing test forbids. Not validated on a headset.
+
+## Measurement accuracy in the score (2026-12-07) — implemented; clinical review pending
+
+**Requested:** give the recorded blood pressure values a larger weight in the score. A session that recorded 172/154 mmHg for a 158/94 mmHg case still scored 94, because a wrong reading only cost half a point of its step.
+
+**Implementation:** the debrief has a third part, **medição** (`measurementScore`). Each reading is worth 100 points within its tolerance and loses 5 points per mmHg beyond it (0 at 20 mmHg beyond); a reading never recorded is worth 0. Systolic and diastolic (or muffling) weigh 40% each, the palpatory estimate 20%. The total is now procedure 35%, measurement 35%, communication 30% (it was procedure 50%, communication 50%). The example above now scores about 75 (measurement 40). The tolerances (±4 mmHg estimate and first sound, ±2 mmHg diastolic) moved to `readingTolerance` in `clinicalParameters.ts`, outside the PDF-derived `clinicalParameters`, and the engine and the score share them. The desktop and XR debriefs show the measurement score. Code: `src/simulation/debrief.ts`.
+
+**Validation:** `npm test` (70; score expectations updated, and the wrong-reading test checks per-reading points 100/0/10 and a measurement score of 24). **Clinical review (V12):** the three weights, the 5-points-per-mmHg slope and the tolerances are formative choices to confirm with the professor.
+
 ## Email/PDF task status crosswalk (2026-11-30)
 
 This is the current status list for the pending tasks. The November 26 email list renumbered several items from the November 23 `Project_backlog.pdf`; the PDF IDs are included below so the records can be matched. “Implemented” means the code path exists and has the listed evidence; it does not imply headset acceptance or clinical approval.

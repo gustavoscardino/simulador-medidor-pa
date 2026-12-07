@@ -6,6 +6,7 @@ import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
 import { MANNEQUIN_VERTEX_COUNT, assignClothingTriangles, patientClothing, planPatientClothing, type PatientClothingPlan } from "./patientClothingRegions";
+import { poseRightArmNormals } from "./patientArmPose";
 
 export interface PatientDressing {
 	/** Builds the cloth shells from the mannequin's current (posed) vertices. */
@@ -30,11 +31,12 @@ export function planPatientDressing(scene: Scene, patient: TransformNode): Patie
 	const original = body?.getVerticesData(VertexBuffer.PositionKind);
 	const plan = original ? planPatientClothing(original) : null;
 	const originalNormals = body?.getVerticesData(VertexBuffer.NormalKind);
-	if (!body || !plan || !originalNormals) return null;
+	if (!body || !original || !plan || !originalNormals) return null;
 	// posePatientRightArm recomputes every normal with Babylon's winding convention,
 	// which points them into this mirrored glTF mesh. Keep the file's outward normals
-	// so the shells grow away from the body instead of sinking into it.
-	const outward = Float32Array.from(originalNormals);
+	// so the shells grow away from the body instead of sinking into it, turned with the
+	// posed arm so the sleeve still grows away from it.
+	const outward = poseRightArmNormals(original, originalNormals);
 	return { dress: () => buildShells(scene, body, plan, outward) };
 }
 

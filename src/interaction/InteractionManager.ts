@@ -2679,7 +2679,7 @@ export class InteractionManager {
 		ctx.font = "bold 32px 'Segoe UI', Arial, sans-serif";
 		ctx.fillText(`PONTUAÇÃO GERAL: ${report.totalScore} / 100`, 40, 112);
 		ctx.font = "22px 'Segoe UI', Arial, sans-serif";
-		ctx.fillText(`Procedimento ${report.physicalScore} • Comunicação ${report.communicationScore} • ${report.flawlessStepCount}/${report.physicalStepCount} etapas sem erros`, 40, 146);
+		ctx.fillText(`Procedimento ${report.physicalScore} • Medição ${report.measurementScore} • Comunicação ${report.communicationScore} • ${report.flawlessStepCount}/${report.physicalStepCount} etapas sem erros`, 40, 146, 944);
 
 		const { readings } = report;
 		const reading = (value: number | null) => value === null ? "—" : `${value}`;

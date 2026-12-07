@@ -1,5 +1,5 @@
 import { auscultatoryScenario, defaultConfig } from "./auscultatoryScenario.js";
-import { clinicalParameters as parameters, eligibleCuffs, requiredMaterials } from "./clinicalParameters.js";
+import { clinicalParameters as parameters, eligibleCuffs, readingTolerance, requiredMaterials } from "./clinicalParameters.js";
 import { defaultReadiness, readinessAnswer, readinessIssues, readinessObservationKeys, readinessObservationValue, readinessQuestionLabels } from "./readiness.js";
 import { READINESS_QUESTIONS } from "./types.js";
 import type { ActionDefinition, CommunicationRecord, CommunicationTiming, DialogueTopic, InteractionEvent, MeasurementRecord, ReadinessQuestion, ScenarioConfig, SessionState, SpokenDialogueTopic } from "./types.js";
@@ -458,9 +458,10 @@ export class SimulationController {
 			const reference = this._readingReference(action);
 			return value >= reference - 4 && value <= reference + 1;
 		}
-		const window = action.rule === "systolic" && ["first-sound-recorded", "pulse-reappearance-recorded"].includes(action.type)
-			? parameters.deflation.mmHgPerSecond * 2
-			: 2;
+		const tolerance = readingTolerance;
+		const window = action.type === "pulse-reappearance-recorded" ? tolerance.estimateMmHg
+			: action.type === "first-sound-recorded" ? tolerance.systolicMmHg
+			: tolerance.diastolicMmHg;
 		return Math.abs(value - this._readingReference(action)) <= window;
 	}
 

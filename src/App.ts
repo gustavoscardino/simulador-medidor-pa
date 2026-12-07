@@ -389,6 +389,23 @@ export class App {
 		};
 
 		const room = clinicalLayout.room;
+		// The atlas strip just above the floor line holds baked objects and floorboards,
+		// so the added walls start on plain wall and get their own baseboard below.
+		const { baseboard } = clinicalLayout;
+		const wallBottomV = baseboard.wallBottomV;
+		const createBaseboard = (name: string, length: number, center: Vector3, alongX: boolean): void => {
+			const strip = CreateBox(name, {
+				width: alongX ? length : baseboard.depth,
+				depth: alongX ? baseboard.depth : length,
+				height: baseboard.height,
+			}, scene);
+			strip.position.copyFrom(center);
+			// One atlas texel for every vertex: the same grey as the GLB's baseboards, under the same material.
+			const uvCount = strip.getTotalVertices();
+			strip.setVerticesData("uv", Array.from({ length: uvCount }, () => baseboard.atlasUv).flat());
+			if (officeMat) strip.material = officeMat;
+			strip.isPickable = false;
+		};
 		// Wall at +X enclosing the right open cutaway next to the counter
 		createWall(
 			"office-wall-right",
@@ -396,11 +413,13 @@ export class App {
 			new Vector3(room.maxX, 0, room.minZ),
 			new Vector3(room.maxX, room.height, room.minZ),
 			new Vector3(room.maxX, room.height, room.maxZ),
-			[0.774, 0.370],
-			[0.385, 0.370],
+			[0.774, wallBottomV],
+			[0.385, wallBottomV],
 			[0.385, 0.614],
 			[0.774, 0.614]
 		);
+		createBaseboard("office-baseboard-right", room.maxZ - room.minZ,
+			new Vector3(room.maxX - baseboard.depth / 2, baseboard.height / 2, (room.minZ + room.maxZ) / 2), false);
 
 		// Wall at +Z enclosing the front open cutaway of the room
 		createWall(
@@ -409,11 +428,13 @@ export class App {
 			new Vector3(room.maxX, 0, room.maxZ),
 			new Vector3(room.maxX, room.height, room.maxZ),
 			new Vector3(room.minX, room.height, room.maxZ),
-			[0.385, 0.370],
-			[0.001, 0.370],
+			[0.385, wallBottomV],
+			[0.001, wallBottomV],
 			[0.001, 0.614],
 			[0.385, 0.614]
 		);
+		createBaseboard("office-baseboard-front", room.maxX - room.minX,
+			new Vector3((room.minX + room.maxX) / 2, baseboard.height / 2, room.maxZ - baseboard.depth / 2), true);
 
 		// Soap dispenser (hygiene) and clipboard (record)
 		const soap = scene.getMeshByName("Soap_blinn1_0");
