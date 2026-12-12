@@ -4,6 +4,7 @@ import { naturalIdentity, naturalPatient, naturalProfessional } from "./dialogue
 import { patientCases } from "../simulation/patientCases";
 import { HandInstruments, type InstrumentHandFrame } from "./HandInstruments";
 import { connectCuffInstrument } from "../scene/connectCuffInstrument";
+import { Ray } from "@babylonjs/core/Culling/ray";
 import { Scene } from "@babylonjs/core/scene";
 import { UniversalCamera } from "@babylonjs/core/Cameras/universalCamera";
 import { WebXRCamera } from "@babylonjs/core/XR/webXRCamera";
@@ -127,7 +128,7 @@ export class InteractionManager {
 	private _scene: Scene;
 	private _app: App;
 	private _arrowRoot: TransformNode | null = null;
-	private _targetLerpPosition = new Vector3(0, 1.5, 0);
+	private _targetLerpPosition = Vector3.Zero();
 	private _xrSlateRoot: TransformNode | null = null;
 	private _xrSlatePlane: Mesh | null = null;
 	private _xrSlateTexture: DynamicTexture | null = null;
@@ -200,7 +201,6 @@ export class InteractionManager {
 	/** The learner has soaked cotton in 70% alcohol for the stethoscope (item 2). */
 	private _cottonReady = false;
 	private _proximityMeshes: Mesh[] = [];
-	private _flash: { meshes: Mesh[]; until: number } | null = null;
 	private _overlaid = new Set<Mesh>();
 	private _fossaPosition: Vector3 | null = null;
 	private _complaintArmed = true;
@@ -264,18 +264,17 @@ export class InteractionManager {
 		const stethoscope = this._scene.getTransformNodeByName("stethoscope-root");
 		switch (event.type) {
 			case "estimation-air-released":
+				this._valveFullyOpen = true;
+				break;
 			case "remaining-air-released":
 				this._valveFullyOpen = true;
+				this._chestpiece.hide();
 				break;
 			case "estimation-inflation-increment":
 			case "rapid-inflation-increment":
 				this._valveFullyOpen = false;
 				break;
-			case "chestpiece-disinfected":
-				this._flashMeshes(this._stethoscopePartMeshes("bell"));
-				break;
 			case "earpieces-disinfected":
-				this._flashMeshes(this._stethoscopePartMeshes("earpiece"));
 				this._cottonReady = false;
 				break;
 			case "cuff-removed":
@@ -293,9 +292,8 @@ export class InteractionManager {
 				stethoscope?.setEnabled(false);
 				break;
 			case "chestpiece-placed":
-				this._chestpiece.show(this._cubitalFossaPosition());
+				this._chestpiece.show(this._cubitalFossa());
 				break;
-			case "remaining-air-released":
 			case "three-values-recorded":
 				// Auscultation is over: the chestpiece leaves the arm before the cuff comes off.
 				this._chestpiece.hide();
@@ -310,7 +308,7 @@ export class InteractionManager {
 	 */
 	private _cubitalFossaPosition(): Vector3 {
 		const cuff = this._scene.getMeshByName("fitted-cuff-sleeve");
-		if (!cuff) return this._resolveTargetPosition("patient-arm", "chestpiece-placed");
+		if (!cuff) return this._resolveTargetPosition("patient-arm");
 		cuff.computeWorldMatrix(true);
 		const towardShoulder = cuff.getDirection(Vector3.Up()).normalize();
 		const halfCuff = 0.065;
@@ -511,7 +509,10 @@ export class InteractionManager {
 			if (cotton) sites.push({ site: "cotton", position: this._cottonPosition(), mesh: cotton });
 			for (const part of ["bell", "earpiece"] as const) {
 				for (const mesh of this._stethoscopePartMeshes(part)) {
-					if (mesh.isEnabled()) sites.push({ site: part, position: mesh.getBoundingInfo().boundingBox.centerWorld.clone(), mesh });
+					if (mesh.isEnabled()) {
+						mesh.computeWorldMatrix(true);
+						sites.push({ site: part, position: mesh.getBoundingInfo().boundingBox.centerWorld.clone(), mesh });
+					}
 				}
 			}
 		}
@@ -654,7 +655,16 @@ export class InteractionManager {
 
 	private _cottonPosition(): Vector3 {
 		const cotton = this._scene.getTransformNodeByName("cotton-dish-root");
-		return cotton ? cotton.getAbsolutePosition().add(new Vector3(0, 0.03, 0)) : this._resolveTargetPosition("stethoscope");
+		if (cotton) {
+			cotton.computeWorldMatrix(true);
+			return cotton.getAbsolutePosition().add(new Vector3(0, 0.03, 0));
+		}
+		return this._resolveTargetPosition("stethoscope");
+	}
+
+	private _cottonArrowPosition(): Vector3 {
+		const cotton = this._scene.getTransformNodeByName("cotton-dish-root");
+		return cotton ? this._positionAboveVisibleBounds(cotton) : this._cottonPosition();
 	}
 
 	/** Item 2 starts by soaking cotton in 70% alcohol; the stethoscope is wiped with it afterwards. */
@@ -700,7 +710,7 @@ export class InteractionManager {
 		};
 		const controls = new Set(this._instrumentControls);
 		return [
-			meshesOf("sanitizer-root"), meshesOf("stethoscope-root"), meshesOf("alcohol-bottle-root"), meshesOf("cotton-dish-root"),
+			meshesOf("sanitizer-root"), meshesOf("alcohol-bottle-root"), meshesOf("cotton-dish-root"),
 			meshesOf("cuff-set"), single("Clipboard_blinn1_0"), single("fitted-cuff-sleeve"),
 			...this._instrumentControls.map(control => [control]),
 			meshesOf("sphygmo-root").filter(mesh => !controls.has(mesh)),
@@ -736,18 +746,11 @@ export class InteractionManager {
 		this._proximityMeshes = best?.group ?? [];
 	}
 
-	private _flashMeshes(meshes: Mesh[]): void {
-		if (meshes.length) this._flash = { meshes, until: performance.now() + 700 };
-	}
-
-	/** Applies the highlight overlays: a flash after an action, the soaked cotton, then hand proximity. */
 	private _refreshOverlays(): void {
 		const next = new Map<Mesh, Color3>();
 		for (const mesh of this._proximityMeshes) next.set(mesh, Color3.FromHexString("#00E5FF"));
 		if (this._cottonReady) for (const mesh of this._cottonMeshes()) next.set(mesh, Color3.FromHexString("#69F0AE"));
-		if (this._flash && performance.now() < this._flash.until) {
-			for (const mesh of this._flash.meshes) next.set(mesh, Color3.White());
-		} else this._flash = null;
+
 		for (const mesh of this._overlaid) {
 			if (!next.has(mesh) && !mesh.isDisposed()) mesh.renderOverlay = false;
 		}
@@ -769,6 +772,7 @@ export class InteractionManager {
 		const action = this._app.getCurrentSimulationAction();
 		const snapshot = this._app.getSimulationSnapshot();
 		if (!action || !snapshot) return false;
+		if (action.type === "pulse-reappearance-recorded") return this._toggleDeflationControl();
 		if (action.target === "gauge" || action.type === "pulse-disappeared") return this.executeActiveActionFromScene();
 		return this._dispatchMisplacedNote("gauge", snapshot);
 	}
@@ -791,6 +795,17 @@ export class InteractionManager {
 		return false;
 	}
 
+	private _toggleDeflationControl(): boolean {
+		const action = this._app.getCurrentSimulationAction();
+		if (action?.type === "pulse-reappearance-recorded"
+			&& this._app.isPressureDeflationActive() && !this._app.isPressureDeflationPaused()) {
+			this._app.togglePressureDeflation();
+			return this.executeActiveActionFromScene();
+		}
+		this._app.togglePressureDeflation();
+		return true;
+	}
+
 	private _finishInstrumentFeedback(): void {
 		if (!this._instrumentFeedback) return;
 		this._instrumentFeedback.mesh.scaling.copyFrom(this._instrumentFeedback.rest);
@@ -804,6 +819,12 @@ export class InteractionManager {
 		let accepted = false;
 		if (target === "instrument-bulb") {
 			if (action.rule === "inflate" || action.rule === "inflate-stop" || action.type === "pulse-disappeared") accepted = this._dispatchInflationIncrement();
+		} else if (action.type === "pulse-reappearance-recorded"
+			&& this._app.isPressureDeflationActive() && !this._app.isPressureDeflationPaused()) {
+			// Closing the valve at pulse return pauses deflation and captures the gauge
+			// reading in one gesture, instead of requiring a separate register action.
+			this._app.togglePressureDeflation();
+			accepted = this.executeActiveActionFromScene();
 		} else {
 			if (action.type === "pulse-disappeared" || valveActions.includes(action.type)) {
 				accepted = this.executeActiveActionFromScene();
@@ -841,7 +862,8 @@ export class InteractionManager {
 
 	private _initTargetArrow(): void {
 		const root = new TransformNode("target-indicator-arrow-root", this._scene);
-		root.scaling.setAll(0.25);
+		root.scaling.setAll(0.18);
+		root.setEnabled(false);
 		const material = new StandardMaterial("target-arrow-material", this._scene);
 		material.diffuseColor = Color3.FromHexString("#00E5FF");
 		material.emissiveColor = Color3.FromHexString("#00B0FF");
@@ -861,11 +883,11 @@ export class InteractionManager {
 
 		const shaft = CreateCylinder("target-arrow-shaft", {
 			diameter: 0.045,
-			height: 0.18,
+			height: 0.10,
 			tessellation: 16,
 		}, this._scene);
 		shaft.material = material;
-		shaft.position.y = 0.29;
+		shaft.position.y = 0.25;
 		shaft.isPickable = false;
 		shaft.parent = root;
 
@@ -896,12 +918,6 @@ export class InteractionManager {
 				valve.rotation.y += Math.max(-turn, Math.min(turn, targetAngle - valve.rotation.y));
 			}
 			this._facePressureBoardToLearner();
-
-			if (this._arrowRoot) {
-				Vector3.LerpToRef(this._arrowRoot.position, this._targetLerpPosition, 0.12, this._arrowRoot.position);
-				this._arrowRoot.position.y = this._targetLerpPosition.y + Math.sin(time) * 0.04 * this._arrowRoot.scaling.y;
-				this._arrowRoot.rotation.y += 0.02;
-			}
 
 			if (this._dialogueTriggerRoot) {
 				this._dialogueTriggerRoot.position.y = clinicalLayout.dialogueTrigger[1] + Math.sin(time * 0.7) * 0.025;
@@ -1325,8 +1341,7 @@ export class InteractionManager {
 		if (logicalTarget === "note-reading") return this._noteReading();
 		if (logicalTarget === "note-auscultation") return this._noteAuscultation();
 		if (logicalTarget === "deflation-pause-action") {
-			this._app.togglePressureDeflation();
-			return true;
+			return this._toggleDeflationControl();
 		}
 
 		const snapshot = this._app.getSimulationSnapshot();
@@ -1400,54 +1415,55 @@ export class InteractionManager {
 		return null;
 	}
 
-	private _resolveTargetPosition(targetKey: string, actionType?: string): Vector3 {
-		const aboveVisibleBounds = (node: TransformNode, clearance: number): Vector3 => {
-			node.computeWorldMatrix(true);
-			const bounds = node.getHierarchyBoundingVectors(true);
-			return new Vector3(
-				(bounds.min.x + bounds.max.x) / 2,
-				bounds.max.y + clearance,
-				(bounds.min.z + bounds.max.z) / 2,
-			);
-		};
+	private _positionAboveVisibleBounds(node: TransformNode, clearance = 0.01): Vector3 {
+		node.computeWorldMatrix(true);
+		const bounds = node.getHierarchyBoundingVectors(true, mesh => mesh.isEnabled());
+		return new Vector3(
+			(bounds.min.x + bounds.max.x) / 2,
+			bounds.max.y + clearance,
+			(bounds.min.z + bounds.max.z) / 2,
+		);
+	}
 
+	private _resolveTargetPosition(targetKey: string, actionType?: string, fallback = new Vector3(0, 1.5, 0)): Vector3 {
 		if (actionType && valveActions.includes(actionType)) {
 			const valve = this._scene.getMeshByName("instrument-valve");
-			if (valve) return aboveVisibleBounds(valve, 0.035);
+			if (valve) return this._positionAboveVisibleBounds(valve);
 		}
 
 		if (actionType === "cubital-artery-palpated" || actionType === "chestpiece-placed") {
-			const armSide = this._app.getSimulationSnapshot()?.config.arm ?? "direito";
-			const arm = this._scene.getMeshByName(`patient-forearm-${armSide}`);
-			const wrist = this._scene.getMeshByName(`patient-wrist-${armSide}`);
-			if (arm && wrist) {
-				// The cubital fossa sits just distal to the elbow, between the arm and wrist anchors.
-				return Vector3.Lerp(arm.getAbsolutePosition(), wrist.getAbsolutePosition(), 0.3)
-					.addInPlace(new Vector3(0, 0.025, 0));
-			}
+			const anchor = this._cubitalFossa();
+			const origin = anchor.add(new Vector3(0, 0.25, 0));
+			const skin = this._scene.pickWithRay(new Ray(origin, Vector3.Down(), 0.5),
+				mesh => mesh.isEnabled() && mesh.isPickable && mesh.name.startsWith("patient_"));
+			// The touch anchor can sit inside the arm. Put the arrow tip above the skin.
+			return (skin?.pickedPoint ?? anchor).add(new Vector3(0, 0.012, 0));
 		}
 
 		switch (targetKey) {
 			case "hygiene-station": {
 				const sanitizer = this._scene.getTransformNodeByName("sanitizer-root");
-				if (sanitizer) return aboveVisibleBounds(sanitizer, 0.035);
+				if (sanitizer) return this._positionAboveVisibleBounds(sanitizer);
 				const soap = this._scene.getMeshByName("Soap_blinn1_0");
-				if (soap) return aboveVisibleBounds(soap, 0.06);
+				if (soap) return this._positionAboveVisibleBounds(soap);
 				break;
 			}
 			case "stethoscope": {
 				const steth = this._scene.getTransformNodeByName("stethoscope-root");
-				if (steth) return steth.position.clone().addInPlace(new Vector3(0, 0.18, 0));
+				if (steth) return this._positionAboveVisibleBounds(steth);
 				break;
 			}
 			case "tray": {
 				const tray = this._scene.getMeshByName("tray");
-				if (tray) return aboveVisibleBounds(tray, 0.14);
+				if (tray) return this._positionAboveVisibleBounds(tray);
 				break;
 			}
 			case "patient": {
 				const patient = this._scene.getTransformNodeByName("patient-root");
-				if (patient) return patient.getAbsolutePosition().clone().addInPlace(new Vector3(0, 0.85, 0));
+				if (patient) {
+					patient.computeWorldMatrix(true);
+					return patient.getAbsolutePosition().addInPlace(new Vector3(0, 0.85, 0));
+				}
 				break;
 			}
 			case "dialogue-trigger": {
@@ -1457,42 +1473,50 @@ export class InteractionManager {
 			case "patient-arm": {
 				const armSide = this._app.getSimulationSnapshot()?.config.arm ?? "direito";
 				const arm = this._scene.getMeshByName(`patient-forearm-${armSide}`);
-				if (arm) return arm.getAbsolutePosition().clone().addInPlace(new Vector3(0, 0.15, 0));
+				if (arm) return this._positionAboveVisibleBounds(arm);
 				break;
 			}
 			case "cuff": {
 				const armSide = this._app.getSimulationSnapshot()?.config.arm ?? "direito";
 				const sleeve = this._scene.getMeshByName("fitted-cuff-sleeve");
-				if (sleeve) return sleeve.getAbsolutePosition().clone().addInPlace(new Vector3(0, 0.16, 0));
+				const fabricCue = sleeve?.metadata?.fabricCue as Vector3 | undefined;
+				if (sleeve?.isEnabled() && fabricCue) {
+					return Vector3.TransformCoordinates(fabricCue, sleeve.computeWorldMatrix(true))
+						.addInPlace(Vector3.Up().scale(0.008));
+				}
+				if (sleeve?.isEnabled()) return this._positionAboveVisibleBounds(sleeve);
 				const arm = this._scene.getMeshByName(`patient-forearm-${armSide}`);
-				if (arm) return arm.getAbsolutePosition().clone().addInPlace(new Vector3(0, 0.16, 0));
+				if (arm) return this._positionAboveVisibleBounds(arm);
 				break;
 			}
 			case "patient-wrist": {
 				const armSide = this._app.getSimulationSnapshot()?.config.arm ?? "direito";
 				const wrist = this._scene.getMeshByName(`patient-wrist-${armSide}`);
-				if (wrist) return wrist.getAbsolutePosition().clone().addInPlace(new Vector3(0, 0.16, 0));
+				if (wrist) {
+					wrist.computeWorldMatrix(true);
+					return wrist.getAbsolutePosition().addInPlace(new Vector3(0, 0.02, 0));
+				}
 				break;
 			}
 			case "cuffs": {
 				const cuffSet = this._scene.getTransformNodeByName("cuff-set");
-				if (cuffSet) return cuffSet.position.clone().addInPlace(new Vector3(0, 0.22, 0));
+				if (cuffSet) return this._positionAboveVisibleBounds(cuffSet);
 				break;
 			}
 			case "gauge": {
 				const dial = this._scene.getTransformNodeByName("sphygmo-root")?.getChildMeshes()
 					.find(mesh => mesh.metadata?.logicalTarget === "gauge");
-				if (dial) return aboveVisibleBounds(dial, 0.09);
+				if (dial) return this._positionAboveVisibleBounds(dial, 0.015);
 				break;
 			}
 			case "record": {
 				const clip = this._scene.getMeshByName("Clipboard_blinn1_0");
-				if (clip) return aboveVisibleBounds(clip, 0.14);
+				if (clip) return this._positionAboveVisibleBounds(clip);
 				break;
 			}
 		}
 
-		return new Vector3(0, 1.5, 0);
+		return fallback;
 	}
 
 	public executeActiveActionFromScene(mesh?: Mesh): boolean {
@@ -2274,22 +2298,27 @@ export class InteractionManager {
 			target.station = snapshot.config.arm;
 		}
 		const disinfectionPart = this._stethoscopePartMeshes(action.type === "chestpiece-disinfected" ? "bell" : "earpiece")[0];
+		disinfectionPart?.computeWorldMatrix(true);
 		const findingCotton = disinfecting && !this._cottonReady;
-		const targetPos = listeningTarget?.add(new Vector3(0, 0.09, 0)) ?? (findingCotton
-			? this._cottonPosition().add(new Vector3(0, 0.09, 0))
-			: disinfecting && disinfectionPart
-				? disinfectionPart.getBoundingInfo().boundingBox.centerWorld.add(new Vector3(0, 0.12, 0))
+		const disinfectionBounds = disinfectionPart?.getBoundingInfo().boundingBox;
+		const disinfectionTarget = disinfectionBounds ? new Vector3(
+			(disinfectionBounds.minimumWorld.x + disinfectionBounds.maximumWorld.x) / 2,
+			disinfectionBounds.maximumWorld.y + 0.01,
+			(disinfectionBounds.minimumWorld.z + disinfectionBounds.maximumWorld.z) / 2,
+		) : null;
+		const unresolvedTarget = Vector3.Zero();
+		const targetPos = listeningTarget?.add(new Vector3(0, 0.008, 0)) ?? (findingCotton
+			? this._cottonArrowPosition()
+			: disinfecting && disinfectionTarget
+				? disinfectionTarget
 				: this._resolveTargetPosition(
-					action.target, action.type
+					action.target, action.type, unresolvedTarget
 				));
-		if (action.target === "patient-arm") targetPos.y += 0.14;
-		const targetChanged = Vector3.DistanceSquared(this._targetLerpPosition, targetPos) > 0.0025;
 		this._targetLerpPosition.copyFrom(targetPos);
-		// Don't leave the cue pointing between stations while it eases across the
-		// room; a new checkpoint should identify its target immediately.
-		if (targetChanged) this._arrowRoot?.position.copyFrom(targetPos);
+		this._arrowRoot?.position.copyFrom(targetPos);
+
 		const guided = !this._isEvaluationMode();
-		this._arrowRoot?.setEnabled(guided && !isPumpingStep);
+		this._arrowRoot?.setEnabled(guided && !isPumpingStep && targetPos !== unresolvedTarget);
 
 		const progressPercent = this._getProgressPercent(snapshot);
 		// Multi-action steps show which action is current so learners can tell
@@ -2308,9 +2337,12 @@ export class InteractionManager {
 		const pressureNow = snapshot.instruments.cuffPressure;
 		const estimate = Number(snapshot.observations["estimate-systolic:pulse-reappearance-recorded"] ?? 0);
 		const minimumStopPressure = estimate + clinicalParameters.inflation.minAboveEstimate;
+		const palpatoryInflationLimit = Math.min(maxGaugePressure,
+			Math.ceil(snapshot.config.pressure.systolic / clinicalParameters.inflation.increment) * clinicalParameters.inflation.increment
+			+ clinicalParameters.inflation.increment);
 		const canInflate = (isInflationStep && pressureNow + clinicalParameters.inflation.increment
 			<= estimate + clinicalParameters.inflation.maxAboveEstimate)
-			|| (action.type === "pulse-disappeared" && pressureNow + clinicalParameters.inflation.increment <= maxGaugePressure);
+			|| (action.type === "pulse-disappeared" && pressureNow + clinicalParameters.inflation.increment <= palpatoryInflationLimit);
 		// The target range is guidance; without it the learner works from their own estimate.
 		const inflationGuidanceHtml = isInflationStep && guided ? `
 			<p class="step-detail step-pressure-guidance">
@@ -2321,9 +2353,9 @@ export class InteractionManager {
 			}</p>
 		` : "";
 		const estimateHints: Record<string, string> = {
-			"pulse-disappeared": "Aperte a pera e observe o pulso no punho. Quando o pulso parar, confirme o desaparecimento.",
-			"slow-deflation-performed": "Abra a válvula para desinflar lentamente, mantendo a palpação.",
-			"pulse-reappearance-recorded": "Quando o pulso voltar, pause a deflação e registre a pressão exibida.",
+			"pulse-disappeared": "Aperte a pera enquanto palpa o punho. Quando o pulso desaparecer, você pode inflar mais 10 mmHg para confirmar; depois, abra a válvula.",
+			"slow-deflation-performed": "A válvula iniciou a deflação. Mantenha a palpação e controle a saída de ar lentamente.",
+			"pulse-reappearance-recorded": "Quando o pulso voltar, feche a válvula e registre a pressão exibida.",
 		};
 		const findingWrist = guided && action.type === "radial-pulse-palpated";
 		const estimateGuidanceHtml = findingWrist ? `
@@ -2354,7 +2386,8 @@ export class InteractionManager {
 		` : "";
 		const canControlDeflation = this._app.isPressureDeflationActive() && pressureNow > 0;
 		const deflationControlLabel = canControlDeflation
-			? (this._app.isPressureDeflationPaused() ? "Abrir válvula" : "Fechar válvula")
+			? (this._app.isPressureDeflationPaused() ? "Abrir válvula"
+				: action.type === "pulse-reappearance-recorded" ? "Fechar válvula e registrar pressão" : "Fechar válvula")
 			: null;
 		const deflationControlHtml = deflationControlLabel ? `
 			<div class="step-actions-row">
@@ -2371,7 +2404,7 @@ export class InteractionManager {
 			? "Acompanhe a leitura do manguito durante a medida."
 			: action.rule === "estimation-wait" ? "Manguito vazio. Aguarde 30 segundos antes da próxima medida."
 			: !guided ? "Use a pera e a válvula; anote a leitura no momento certo."
-			: action.type === "pulse-disappeared" ? "Infle com a pera até o pulso radial desaparecer."
+			: action.type === "pulse-disappeared" ? "Infle até o pulso desaparecer; se quiser, acrescente 10 mmHg e então abra a válvula."
 			: isPumpingStep ? "Segure a pera; afrouxe e aperte para inflar." : "Toque a válvula com o indicador da mão livre.";
 		const boardControls: Array<{ label: string; logicalTarget: string }> = [];
 		if (pressurePhase && guided) {
@@ -2461,7 +2494,7 @@ export class InteractionManager {
 		const inflateBtn = this._guidanceCard.querySelector("#hud-inflate-button") as HTMLButtonElement | null;
 		inflateBtn?.addEventListener("click", () => this._dispatchInflationIncrement());
 		const deflationControlBtn = this._guidanceCard.querySelector("#hud-deflation-control") as HTMLButtonElement | null;
-		deflationControlBtn?.addEventListener("click", () => this._app.togglePressureDeflation());
+		deflationControlBtn?.addEventListener("click", () => this._toggleDeflationControl());
 		this._guidanceCard.querySelector("#hud-neutral-bulb")?.addEventListener("click", () => this._useInstrumentControl("instrument-bulb"));
 		this._guidanceCard.querySelector("#hud-neutral-valve")?.addEventListener("click", () => this._useInstrumentControl("instrument-valve"));
 		this._guidanceCard.querySelector("#hud-note-reading")?.addEventListener("click", () => this._noteReading());
@@ -2475,9 +2508,9 @@ export class InteractionManager {
 		// Update in-headset 3D slate
 		if (guided) {
 			const xrInstruction = actionProgress ? `${actionProgress} • ${action.prompt}` : action.prompt;
-			this._renderXrSlate(progressPercent, step.prompt, xrInstruction, target.label, target.station, confirmationLabel, canInflate, deflationControlLabel, pressureBoardActive);
+			this._renderXrSlate(progressPercent, step.prompt, xrInstruction, target.label, target.station, confirmationLabel, canInflate, deflationControlLabel, pressurePhase);
 		} else {
-			this._renderXrSlate(progressPercent, unguidedHeadline, unguidedDetail, "—", "—", confirmationLabel, canInflate, deflationControlLabel, pressureBoardActive);
+			this._renderXrSlate(progressPercent, unguidedHeadline, unguidedDetail, "—", "—", confirmationLabel, canInflate, deflationControlLabel, pressurePhase);
 		}
 	}
 
@@ -2493,7 +2526,7 @@ export class InteractionManager {
 			case "regular-beats-confirmed": return "Confirmar batidas regulares";
 			case "disappearance-confirmed": return "Confirmar após 20–30 mmHg";
 			case "sounds-at-zero-confirmed": return "Confirmar sons até zero";
-			case "pulse-reappearance-recorded": return "Registrar estimativa sistólica";
+			case "pulse-reappearance-recorded": return null;
 			case "first-sound-recorded": return "Registrar primeiro som";
 			case "sound-disappearance-recorded": return "Registrar diastólica (fim do som)";
 			case "muffling-recorded": return "Registrar pressão de abafamento";

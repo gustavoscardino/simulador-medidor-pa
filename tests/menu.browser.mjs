@@ -79,6 +79,7 @@ try {
 	assert.ok(Math.hypot(hygieneArrow.target[0] - hygieneArrow.center[0], hygieneArrow.target[2] - hygieneArrow.center[1]) < 0.01,
 		"Hygiene arrow should be centered over the dispenser from every viewpoint");
 	assert.ok(hygieneArrow.target[1] > hygieneArrow.top, "Hygiene arrow tip must clear the sanitizer mesh");
+	assert.ok(Math.abs(hygieneArrow.target[1] - hygieneArrow.top - 0.01) < 0.005, "Hygiene arrow should sit close to the sanitizer");
 	assert.equal(await evaluate("testApp._scene.getTransformNodeByName('target-indicator-arrow-root').isEnabled()"), true,
 		"Guided preparation steps must display their target arrow");
 	assert.ok(await evaluate(`(() => {
@@ -99,6 +100,7 @@ try {
 	})()`);
 	assert.ok(Math.abs(trayArrow.target[0] - trayArrow.center[0]) < 0.001 && Math.abs(trayArrow.target[2] - trayArrow.center[1]) < 0.001);
 	assert.ok(trayArrow.target[1] > trayArrow.top, "Materials arrow tip must clear the tray surface");
+	assert.ok(Math.abs(trayArrow.target[1] - trayArrow.top - 0.01) < 0.005, "Materials arrow should sit close to the tray");
 	await evaluate("testApp.moveToStation('mesa')");
 	await new Promise(resolve => setTimeout(resolve, 400));
 	await screenshot("/tmp/preparation-arrow-materials.png");
@@ -110,6 +112,7 @@ try {
 	})()`);
 	assert.ok(Math.abs(recordArrow.target[0] - recordArrow.center[0]) < 0.001 && Math.abs(recordArrow.target[2] - recordArrow.center[1]) < 0.001);
 	assert.ok(recordArrow.target[1] > recordArrow.top, "Documentation arrow tip must clear the clipboard mesh");
+	assert.ok(Math.abs(recordArrow.target[1] - recordArrow.top - 0.01) < 0.005, "Documentation arrow should sit close to the clipboard");
 	await evaluate("document.querySelector('#restart-button').click()");
 	await waitFor("!document.querySelector('#restart-button').disabled");
 	assert.equal(await evaluate("testApp.getSimulationSnapshot().currentStepId"), "initial-hand-hygiene");

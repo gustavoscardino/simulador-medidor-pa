@@ -130,10 +130,10 @@ try {
 		const glow = scene.getMeshByName("cotton-ball-0").renderOverlay;
 		const wiped = manager.handleMeshInteraction(scene.getMeshByName("stethoscope_Object_7"));
 		scene.render();
-		return { dry, errorsAfterDry, glow, wiped, flash: scene.getMeshByName("stethoscope_Object_7").renderOverlay };
-	}), { dry: false, errorsAfterDry: 1, glow: true, wiped: true, flash: true });
+		return { dry, errorsAfterDry, glow, wiped, flash: !!scene.getMeshByName("stethoscope_Object_7").renderOverlay };
+	}), { dry: false, errorsAfterDry: 1, glow: true, wiped: true, flash: false });
 
-	// --- 2/4/6: palpatory estimate without guidance: neutral controls, early report is an error, the patient complains.
+	// --- 2/4/6: palpatory estimate without guidance: a single optional increment follows pulse loss.
 	assert.equal(await walkTo("pulse-disappeared"), true);
 	assert.deepEqual(await run(() => {
 		const manager = testApp.getInteractionManager();
@@ -161,13 +161,15 @@ try {
 		const once = rejected() - before === 1;
 		poke(0.3);
 		manager.handleInstrumentHandLost("poker");
-		for (let i = 0; i < 20; i++) manager._useInstrumentControl("instrument-bulb");
+		const { systolic } = testApp.getSimulationSnapshot().config.pressure;
+		const inflationLimit = Math.ceil(systolic / 10) * 10 + 10;
+		while (testApp.getSimulationSnapshot().instruments.cuffPressure < inflationLimit) manager._useInstrumentControl("instrument-bulb");
 		testApp.getInteractionManager().updatePressureDisplay(testApp.getSimulationSnapshot().instruments.cuffPressure);
 		const complaint = document.querySelector("#hud-toast")?.textContent ?? "";
 		const peak = testApp.getSimulationSnapshot().instruments.cuffPressure;
 		const reported = manager._noteReading();
 		return { neutral, board, boardNearWrist, hovered, once, early, errors: rejected() - before, peak, complaint: complaint.includes("apertando"), reported, next: testApp.getCurrentSimulationAction().type };
-	}), { neutral: true, board: ["note-reading"], boardNearWrist: true, hovered: true, once: true, early: false, errors: 1, peak: 200, complaint: true, reported: true, next: "slow-deflation-performed" });
+	}), { neutral: true, board: ["note-reading"], boardNearWrist: true, hovered: true, once: true, early: false, errors: 1, peak: 170, complaint: false, reported: true, next: "slow-deflation-performed" });
 	assert.deepEqual(await run(() => {
 		const manager = testApp.getInteractionManager(), scene = testApp._scene;
 		manager._useInstrumentControl("instrument-valve");
@@ -177,7 +179,7 @@ try {
 		const onBoard = manager._pulseIndicator.parent === scene.getTransformNodeByName("xr-pressure-board-root") && manager._pulseIndicator.isEnabled();
 		const absentAbove = !manager._pulsePalpable;
 		// Deflate at 2 mmHg/s to just below Bruno's 158 mmHg.
-		testApp.advanceSimulatedTime(22000);
+		testApp.advanceSimulatedTime(7000);
 		testApp._simulation.advancePressure(testApp.getSimulatedTime());
 		manager._updatePulseIndicator();
 		const back = manager._pulsePalpable;
@@ -253,18 +255,13 @@ try {
 			try { scene.render(); } finally { engine.getDeltaTime = getDeltaTime; }
 		};
 		renderTurn();
-		const openAngle = valve.rotation.y;
-		manager.handleMeshInteraction(valve);
-		renderTurn();
-		const turnedBothWays = openAngle < -0.8 && Math.abs(valve.rotation.y) < 0.05;
-		manager.handleMeshInteraction(valve);
+		const valveOpened = valve.rotation.y < -0.8;
 		const pressure = testApp.getSimulationSnapshot().config.pressure.systolic - 1;
 		testApp.advanceSimulatedTime((testApp.getSimulationSnapshot().instruments.cuffPressure - pressure) * 500);
 		testApp._simulation.advancePressure(testApp.getSimulatedTime());
 		manager._updatePulseIndicator();
 		const returned = manager._pulsePalpable;
 		document.querySelector("#hud-deflation-control").click();
-		document.querySelector("#hud-confirm-action").click();
 		const recorded = testApp.getSimulationSnapshot().observations["estimate-systolic:pulse-reappearance-recorded"];
 		const valveCenter = valve.getBoundingInfo().boundingBox.centerWorld;
 		const arrowTarget = manager._targetLerpPosition;
@@ -275,8 +272,8 @@ try {
 		const emptied = testApp.getSimulationSnapshot().instruments.cuffPressure === 0
 			&& testApp.getCurrentSimulationAction().type === "estimation-wait-finished"
 			&& manager._xrPressureBoardRoot.isEnabled();
-		return { marked, zero, clicked, palpable, absent, slowlyDeflating, turnedBothWays, returned, pointsToValve, emptied, recordedEstimate: Math.abs(recorded - pressure) <= 1 };
-	}), { marked: true, zero: 0, clicked: true, palpable: true, absent: true, slowlyDeflating: true, turnedBothWays: true, returned: true, pointsToValve: true, emptied: true, recordedEstimate: true });
+		return { marked, zero, clicked, palpable, absent, slowlyDeflating, valveOpened, returned, pointsToValve, emptied, recordedEstimate: Math.abs(recorded - pressure) <= 1 };
+	}), { marked: true, zero: 0, clicked: true, palpable: true, absent: true, slowlyDeflating: true, valveOpened: true, returned: true, pointsToValve: true, emptied: true, recordedEstimate: true });
 
 	assert.equal(await walkTo("cubital-artery-palpated"), true);
 	assert.equal((await hold("fossa", 1100)).action, "chestpiece-placed");

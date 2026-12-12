@@ -579,14 +579,16 @@ test("palpatory estimate: free inflation, early report rejected, slow deflation 
 	assert.equal(controller.getCuffPressure(), 0);
 });
 
-test("palpatory inflation stops at the gauge limit", () => {
+test("palpatory inflation allows one optional increment after pulse loss", () => {
 	const context = setup();
 	until(context, "pulse-disappeared");
 	const { controller } = context;
-	for (let pressure = 10; pressure <= 300; pressure += 10) {
+	const systolic = controller.getSnapshot().config.pressure.systolic;
+	const limit = Math.ceil(systolic / 10) * 10 + 10;
+	for (let pressure = 10; pressure <= limit; pressure += 10) {
 		assert.equal(controller.dispatch({ type: "estimation-inflation-increment", target: "cuff", value: pressure }).accepted, true);
 	}
-	assert.equal(controller.dispatch({ type: "estimation-inflation-increment", target: "cuff", value: 310 }).accepted, false);
+	assert.equal(controller.dispatch({ type: "estimation-inflation-increment", target: "cuff", value: limit + 10 }).accepted, false);
 });
 
 test("evaluation readiness: three separate questions with case-specific answers", () => {

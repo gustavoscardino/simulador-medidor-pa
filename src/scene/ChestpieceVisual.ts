@@ -33,7 +33,10 @@ export class ChestpieceVisual {
 
 	public setListeningTarget(enabled: boolean): Vector3 | undefined {
 		for (const part of this._root?.getChildMeshes() ?? []) part.isPickable = enabled;
-		if (enabled && this._visible) return this._root?.position;
+		if (!enabled || !this._visible) return;
+		const diaphragm = this._scene.getMeshByName("stethoscope-chestpiece-diaphragm");
+		diaphragm?.computeWorldMatrix(true);
+		return diaphragm?.getAbsolutePosition();
 	}
 
 	/** Places the chestpiece on the arm surface under (or at) the given cubital fossa anchor. */

@@ -217,6 +217,10 @@ export class App {
 			}
 			this._scene = new Scene(this._engine);
 			await this._handleLoad(config);
+			// Keep the session canvas covered until imported room materials, textures,
+			// and the first frame are ready. Otherwise the loader can reveal the empty
+			// scene clear color briefly before the clinical room finishes compiling.
+			await this._scene.whenReadyAsync();
 			// Clear a loading UI that may have been opened before the flag took effect
 			// (for example during hot reload), before the session canvas is revealed.
 			this._engine.hideLoadingUI();
@@ -550,6 +554,20 @@ export class App {
 		);
 
 		this._placeModelOnSurface(sphygmo, new Vector3(supplyTableCenter[0], trayTopY, supplyTableCenter[1]), "gauge");
+		// The instrument never animates its joints. Bake the imported rest pose so
+		// rendering, picking and guidance all use the same geometry when it moves.
+		for (const mesh of stethoscope.getChildMeshes()) {
+			if (!(mesh instanceof Mesh) || !mesh.skeleton) continue;
+			const positions = mesh.getPositionData(true);
+			const normals = mesh.getNormalsData(true);
+			if (!positions) continue;
+			mesh.makeGeometryUnique();
+			mesh.skeleton = null;
+			mesh.setVerticesData("position", positions);
+			if (normals) mesh.setVerticesData("normal", normals);
+			mesh.refreshBoundingInfo();
+			mesh.alwaysSelectAsActiveMesh = true;
+		}
 		this._placeModelOnSurface(stethoscope, new Vector3(supplyPositions.stethoscope[0], trayTopY, supplyPositions.stethoscope[1]), "stethoscope");
 		this._placeModelOnSurface(sanitizer, new Vector3(supplyPositions.sanitizer[0], desktopY, supplyPositions.sanitizer[1]), "hygiene-station");
 

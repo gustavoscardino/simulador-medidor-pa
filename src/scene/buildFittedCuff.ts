@@ -159,7 +159,10 @@ export function buildFittedCuff(scene: Scene, patient: TransformNode): Mesh {
 
 	const hoseX = fabricRadius(-halfWidth, Vector3.Right());
 	const dialMount = [fabricRadius(0, Vector3.Right()), 0, 0];
-	cuff.metadata = { dialMount, assetId: "fitted-cuff-sleeve", logicalTarget: "cuff", arm: "direito", hosePorts: [[hoseX, -halfWidth, -0.009], [hoseX, -halfWidth, 0.009]] };
+	// Point at the exposed fabric toward the elbow, clear of the dial at the center.
+	const cueHeight = -halfWidth * 0.8;
+	const fabricCue = new Vector3(fabricRadius(cueHeight, Vector3.Right()), cueHeight, 0);
+	cuff.metadata = { dialMount, fabricCue, assetId: "fitted-cuff-sleeve", logicalTarget: "cuff", arm: "direito", hosePorts: [[hoseX, -halfWidth, -0.009], [hoseX, -halfWidth, 0.009]] };
 	cuff.isPickable = true;
 	const fabric = new StandardMaterial("fitted-cuff-fabric", scene);
 	fabric.diffuseColor = Color3.White();

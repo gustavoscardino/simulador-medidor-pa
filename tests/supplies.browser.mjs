@@ -87,13 +87,94 @@ try {
 	assert.equal(await state(), "initial-hand-hygiene:hand-hygiene-performed");
 	assert.equal(await evaluate("testApp.getInteractionManager().executeActiveActionFromScene()"), true);
 	assert.equal(await state(), "disinfect-stethoscope:chestpiece-disinfected");
+	const suppliesArrow = await run(() => {
+		const manager = testApp.getInteractionManager();
+		const cotton = testApp._scene.getTransformNodeByName("cotton-dish-root");
+		cotton.computeWorldMatrix(true);
+		const bounds = cotton.getHierarchyBoundingVectors(true, mesh => mesh.isEnabled());
+		return { target: manager._targetLerpPosition.asArray(), cotton: cotton.getAbsolutePosition().asArray(), top: bounds.max.y };
+	});
+	assert.ok(Math.hypot(suppliesArrow.target[0] - suppliesArrow.cotton[0], suppliesArrow.target[2] - suppliesArrow.cotton[2]) < 0.01,
+		"Before the cotton is soaked, the disinfection arrow should point to the cotton dish");
+	assert.ok(Math.abs(suppliesArrow.target[1] - suppliesArrow.top - 0.01) < 0.005,
+		"The cotton arrow should sit just above the cotton balls");
+	await run(() => {
+		const button = testApp._scene.getMeshByName("restart-panel-tutorial");
+		const manager = testApp.getInteractionManager();
+		manager.handleMeshInteraction(button);
+		manager.handleMeshInteraction(button);
+	});
+	await waitFor("testApp.getSimulationSnapshot().currentStepId === 'initial-hand-hygiene'");
+	assert.equal(await state(), "initial-hand-hygiene:hand-hygiene-performed", "Restarting from the wall panel resets the task");
+	const resetHygieneArrow = await run(() => {
+		const manager = testApp.getInteractionManager();
+		const sanitizer = testApp._scene.getTransformNodeByName("sanitizer-root");
+		const bounds = sanitizer.getHierarchyBoundingVectors(true, mesh => mesh.isEnabled());
+		return { target: manager._arrowRoot.getAbsolutePosition().asArray(), centerX: (bounds.min.x + bounds.max.x) / 2, centerZ: (bounds.min.z + bounds.max.z) / 2, top: bounds.max.y };
+	});
+	assert.ok(Math.hypot(resetHygieneArrow.target[0] - resetHygieneArrow.centerX, resetHygieneArrow.target[2] - resetHygieneArrow.centerZ) < 0.01,
+		"A wall-panel restart should point to the first task's hand-hygiene dispenser");
+	assert.ok(Math.abs(resetHygieneArrow.target[1] - resetHygieneArrow.top - 0.01) < 0.005,
+		"The restarted hygiene arrow should sit just above the dispenser");
+	assert.equal(await evaluate("testApp.getInteractionManager().executeActiveActionFromScene()"), true);
+	assert.equal(await state(), "disinfect-stethoscope:chestpiece-disinfected");
+	const restartedSuppliesArrow = await run(() => {
+		const manager = testApp.getInteractionManager();
+		const cotton = testApp._scene.getTransformNodeByName("cotton-dish-root");
+		cotton.computeWorldMatrix(true);
+		const bounds = cotton.getHierarchyBoundingVectors(true, mesh => mesh.isEnabled());
+		return { target: manager._targetLerpPosition.asArray(), cotton: cotton.getAbsolutePosition().asArray(), top: bounds.max.y };
+	});
+	assert.ok(Math.hypot(restartedSuppliesArrow.target[0] - restartedSuppliesArrow.cotton[0], restartedSuppliesArrow.target[2] - restartedSuppliesArrow.cotton[2]) < 0.01,
+		"After a wall-panel restart, the disinfection arrow should return to the cotton dish");
+	assert.ok(Math.abs(restartedSuppliesArrow.target[1] - restartedSuppliesArrow.top - 0.01) < 0.005,
+		"After a wall-panel restart, the cotton arrow should remain close to its target");
 	assert.equal(await touch("stethoscope_Object_7"), false, "wiping needs the soaked cotton first");
 	assert.equal(await touch("alcohol-bottle-body"), true);
+	const chestpieceArrow = await run(() => {
+		const manager = testApp.getInteractionManager();
+		const bell = testApp._scene.getMeshByName("stethoscope_Object_7");
+		bell.computeWorldMatrix(true);
+		const bounds = bell.getBoundingInfo().boundingBox;
+		const tray = testApp._scene.getMeshByName("tray").getBoundingInfo().boundingBox;
+		return { target: manager._arrowRoot.getAbsolutePosition().asArray(), top: bounds.maximumWorld.y, trayTop: tray.maximumWorld.y };
+	});
+	assert.ok(Math.abs(chestpieceArrow.target[1] - chestpieceArrow.top - 0.01) < 0.005,
+		"After soaking the cotton, the arrow should move just above the chestpiece");
 	assert.equal(await evaluate("testApp.getInteractionManager()._cottonReady"), true);
 	assert.equal(await state(), "disinfect-stethoscope:chestpiece-disinfected", "taking the cotton is not the disinfection itself");
 	assert.equal(await touch("stethoscope_Object_9"), false, "the earpieces come after the chestpiece");
 	assert.equal(await touch("stethoscope_Object_7"), true);
 	assert.equal(await state(), "disinfect-stethoscope:earpieces-disinfected");
+	assert.equal(await run(() => {
+		const scene = testApp._scene;
+		const bell = scene.getMeshByName("stethoscope_Object_7");
+		const camera = scene.activeCamera;
+		const originalPosition = camera.position.clone();
+		const originalRotation = camera.rotation.clone();
+		const center = bell.getBoundingInfo().boundingBox.centerWorld;
+		const offset = center.clone();
+		const visible = [[0.35, 0.18, 0.2], [-0.35, 0.18, 0.2], [0, 0.55, 0.12]].every(view => {
+			camera.position.copyFrom(center.add(offset.fromArray(view)));
+			camera.setTarget(center);
+			scene.render();
+			return scene.getActiveMeshes().contains(bell);
+		});
+		camera.position.copyFrom(originalPosition);
+		camera.rotation.copyFrom(originalRotation);
+		return visible;
+	}), true, "the wiped tabletop chestpiece stays in the render list across viewpoints");
+	const earpieceArrow = await run(() => {
+		const manager = testApp.getInteractionManager();
+		const earpiece = testApp._scene.getMeshByName("stethoscope_Object_9");
+		earpiece.computeWorldMatrix(true);
+		const bounds = earpiece.getBoundingInfo().boundingBox;
+		const tray = testApp._scene.getMeshByName("tray").getBoundingInfo().boundingBox;
+		return { target: manager._arrowRoot.getAbsolutePosition().asArray(), top: bounds.maximumWorld.y, trayTop: tray.maximumWorld.y };
+	});
+	assert.ok(earpieceArrow.target[1] - earpieceArrow.trayTop < 0.10, JSON.stringify(earpieceArrow));
+	assert.ok(Math.abs(earpieceArrow.target[1] - earpieceArrow.top - 0.01) < 0.005,
+		"The earpiece arrow should clear the earpiece without floating above it");
 	assert.equal(await touch("stethoscope_Object_11"), true);
 	assert.equal(await state(), "prepare-materials:materials-gathered");
 	assert.equal(await evaluate("testApp.getInteractionManager()._cottonReady"), false, "the cotton is used up");
@@ -108,7 +189,9 @@ try {
 		if (["identify-patient", "check-readiness", "explain-and-rest", "inform-patient"].includes(step)) return testApp.completeSpokenDialogue(step);
 		if (type === "estimation-wait-finished") {
 			const button = testApp._scene.getMeshByName("xr-guidance-confirm-action");
-			if (!button?.isEnabled(false) || !manager.handleMeshInteraction(button)) throw new Error("Shared interval button failed");
+			if (!button?.isEnabled(false) || !manager.handleMeshInteraction(button)) {
+				throw new Error(`Shared interval button failed (enabled=${button?.isEnabled(false)}, guidance=${manager._getConfirmationLabel(type)}, slate=${testApp._scene.getTransformNodeByName("xr-guidance-slate-root")?.isEnabled(false)})`);
+			}
 			return true;
 		}
 		if (type === "pulse-disappeared" && snapshot.instruments.cuffPressure < snapshot.config.pressure.systolic) return manager._dispatchInflationIncrement();
@@ -138,12 +221,41 @@ try {
 		if (type === "measurement-documented") return manager.handleMeshInteraction(testApp._scene.getMeshByName("Clipboard_blinn1_0"));
 		return manager.executeActiveActionFromScene();
 	});
-	for (let guard = 0; guard < 120 && (await evaluate("testApp.getCurrentSimulationAction()?.type")) !== "chestpiece-placed"; guard++) await advance();
+	for (let guard = 0; guard < 120; guard++) {
+		const action = await evaluate("testApp.getCurrentSimulationAction()?.type");
+		if (action === "chestpiece-placed") break;
+		if (action === "cubital-artery-palpated") {
+			assert.ok(await run(() => {
+				const manager = testApp.getInteractionManager();
+				const anchor = manager._cubitalFossa();
+				const tip = manager._arrowRoot.position;
+				return Math.hypot(tip.x - anchor.x, tip.z - anchor.z) < 0.001 && tip.y > anchor.y;
+			}), "palpation cue shares the elbow contact point");
+		}
+		if (action === "cuff-fitted") {
+			assert.ok(await run(() => {
+				const scene = testApp._scene;
+				const cuff = scene.getMeshByName("fitted-cuff-sleeve");
+				const arrow = testApp.getInteractionManager()._arrowRoot.position;
+				const inverse = cuff.computeWorldMatrix(true).clone().invert();
+				const local = arrow.constructor.TransformCoordinates(arrow, inverse);
+				return local.x > 0 && local.y < -0.03;
+			}), "the cue points at the exposed cuff fabric toward the elbow");
+		}
+		await advance();
+	}
 	assert.equal(await evaluate("testApp.getCurrentSimulationAction()?.type"), "chestpiece-placed");
 	assert.equal(await evaluate(`(() => {
 		const manager = testApp.getInteractionManager();
-		const anchor = manager._resolveTargetPosition("patient-arm", "chestpiece-placed");
-		return manager._arrowRoot.scaling.y === 0.25 && manager._targetLerpPosition.y >= anchor.y + 0.13;
+		const anchor = manager._cubitalFossa();
+		const tip = manager._arrowRoot.position;
+		const up = new tip.constructor(0, 1, 0);
+		const scene = testApp._scene;
+		const Ray = scene.activeCamera.getForwardRay().constructor;
+		const skin = scene.pickWithRay(new Ray(tip.add(up.scale(0.1)), up.scale(-1), 0.25),
+			mesh => mesh.isEnabled() && mesh.isPickable && mesh.name.startsWith("patient_"));
+		return Math.hypot(tip.x - anchor.x, tip.z - anchor.z) < 0.001
+			&& skin?.pickedPoint && Math.abs(tip.y - skin.pickedPoint.y - 0.012) < 0.001;
 	})()`), true, "the compact chestpiece placement arrow clears the arm");
 
 	assert.equal(await evaluate("testApp.getInteractionManager()._chestpiece.isVisible"), false, "no chestpiece before it is placed");

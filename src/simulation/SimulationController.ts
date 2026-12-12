@@ -20,6 +20,9 @@ const MEASUREMENT_STEP_IDS = [
 
 /** Highest cuff pressure the gauge shows; the palpatory inflation stops there. */
 const MAX_CUFF_PRESSURE = 300;
+// One optional 10 mmHg increment after the model's pulse-disappearance point lets
+// learners confirm the finding before opening the valve.
+const PALPATORY_CONFIRMATION_MARGIN = 10;
 
 /**
  * Rules of the pressure readings the learner writes down. Any value the gauge can
@@ -150,15 +153,18 @@ export class SimulationController {
 		});
 		const extraInflation = step?.id === "inflate-for-auscultation" && action?.rule === "inflate-stop"
 			&& event.type === "rapid-inflation-increment" && event.target === "cuff";
-		// Palpatory estimate: the learner pumps freely while feeling the radial pulse,
-		// then reports the pressure at which it disappeared.
+		// Palpatory estimate: pump in 10 mmHg increments while feeling the radial
+		// pulse, with one optional increment after its disappearance.
 		const estimationInflation = step?.id === "estimate-systolic" && action?.type === "pulse-disappeared"
 			&& event.type === "estimation-inflation-increment" && event.target === "cuff";
+		const palpatoryInflationLimit = Math.min(MAX_CUFF_PRESSURE,
+			Math.ceil(state.config.pressure.systolic / parameters.inflation.increment) * parameters.inflation.increment
+			+ PALPATORY_CONFIRMATION_MARGIN);
 		const accepted = !!action && !!prerequisitesMet && (
 			(event.type === action.type && event.target === action.target && this._validate(action, event, now))
 			|| (extraInflation && this._validate({ ...action, type: "rapid-inflation-increment", rule: "inflate" }, event, now))
 			|| (estimationInflation && typeof event.value === "number"
-				&& event.value === state.instruments.cuffPressure + parameters.inflation.increment && event.value <= MAX_CUFF_PRESSURE)
+				&& event.value === state.instruments.cuffPressure + parameters.inflation.increment && event.value <= palpatoryInflationLimit)
 		);
 		const lateConfirmation = accepted && action?.rule === "confirmation"
 			&& event.value === 0 && this._recordedDiastolic() > parameters.confirmation.maxDrop;
