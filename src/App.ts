@@ -21,7 +21,9 @@ import { HavokPlugin } from "@babylonjs/core/Physics/v2/Plugins/havokPlugin";
 import XR from "./scripts/xr";
 import { removeAccessoryTrayFrame, raiseChairArmrest, posePatientRightArm } from "./scene/adjustChairAndPatientArm";
 import { planPatientDressing } from "./scene/dressPatient";
-import { buildSupplyProps } from "./scene/buildSupplyProps";
+import { buildMeasuringTape, buildSupplyProps } from "./scene/buildSupplyProps";
+import { buildCuffSet } from "./scene/buildCuffSet";
+import { Ray } from "@babylonjs/core/Culling/ray";
 import { clinicalLayout, teleportFloorBounds, type StationId } from "./scene/clinicalLayout";
 
 const { patientStationOffset, supplyTableCenter, supplyPositions } = clinicalLayout;
@@ -573,6 +575,17 @@ export class App {
 
 		// Alcohol 70% and cotton for the stethoscope.
 		buildSupplyProps(scene, trayTopY);
+
+		// Spare cuffs and the measuring tape on the counter, as scenery (R11).
+		const { roomProps } = clinicalLayout;
+		const counterTop = (x: number, z: number): number => {
+			const hit = scene.pickWithRay(new Ray(new Vector3(x, 1.5, z), new Vector3(0, -1, 0), 1.5),
+				mesh => mesh.name === "Counter_blinn1_0");
+			return hit?.pickedPoint?.y ?? roomProps.counterTopFallbackY;
+		};
+		const [cuffX, cuffZ] = roomProps.cuffSet.center;
+		await buildCuffSet(scene, { x: cuffX, z: cuffZ, topY: counterTop(cuffX, cuffZ) });
+		buildMeasuringTape(scene, roomProps.tape, counterTop(roomProps.tape.x, roomProps.tape.z));
 
 		// Ground plane for WebXR floor teleportation
 		const ground = CreateGround("ground", { width: 10, height: 10 }, scene);

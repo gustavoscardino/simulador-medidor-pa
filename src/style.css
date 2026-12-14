@@ -535,3 +535,17 @@ select { width: 100%; padding: 14px 16px; border: 1px solid #bdcbc0; background:
   clip-path: inset(50%);
   border: 0;
 }
+
+/* Final pressure response: six answer choices in two columns. */
+.result-choices {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 8px;
+	margin: 10px 0;
+}
+
+.result-choices .step-action-button {
+	width: 100%;
+	font-size: 18px;
+	font-variant-numeric: tabular-nums;
+}

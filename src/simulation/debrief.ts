@@ -1,6 +1,7 @@
 import { auscultatoryScenario } from "./auscultatoryScenario.js";
 import { CONVERSATION_STEP_IDS, PRE_ESTABLISHED_STEP_IDS } from "./SimulationController.js";
-import { readingTolerance } from "./clinicalParameters.js";
+import { clinicalParameters, readingTolerance } from "./clinicalParameters.js";
+import { reportedPressureResult } from "./finalResult.js";
 import { defaultReadiness, readinessIssues, readinessObservationKeys, readinessQuestionLabels } from "./readiness.js";
 import { READINESS_QUESTIONS } from "./types.js";
 import type { CommunicationRecord, SessionState } from "./types.js";
@@ -24,6 +25,9 @@ export interface ReadingAssessment {
 	persistentSounds: boolean;
 	/** Points (0–100) of each reading in the measurement score. */
 	points: { estimate: number; systolic: number; diastolic: number };
+	/** The air was released before listening 20 mmHg past the disappearance of the sounds. */
+	releasedEarly: boolean;
+	confirmationDropMmHg: number;
 	/** False when the recorded value was outside the tolerance; null when nothing was recorded. */
 	systolicAccurate: boolean | null;
 	diastolicAccurate: boolean | null;
@@ -136,12 +140,13 @@ export function buildDebrief(session: SessionState): DebriefReport {
 		const recorded = session.attempts.filter(attempt => attempt.accepted && attempt.event.type === type).at(-1);
 		return recorded ? !recorded.inaccurate : null;
 	};
-	const diastolicType = persistentSounds ? "muffling-recorded" : "sound-disappearance-recorded";
-
 	const tolerance = readingTolerance;
-	const recordedSystolic = observed("identify-systolic:first-sound-recorded");
-	const recordedDiastolic = observed(persistentSounds ? "persistent-sounds:muffling-recorded" : "identify-diastolic:sound-disappearance-recorded");
+	// The systolic and diastolic come from the learner's single final response.
+	const result = reportedPressureResult(session.observations);
+	const recordedSystolic = result?.systolic ?? null;
+	const recordedDiastolic = result?.diastolic ?? null;
 	const recordedEstimate = observed("estimate-systolic:pulse-reappearance-recorded");
+	const within = (value: number | null, reference: number, window: number) => value === null ? null : Math.abs(value - reference) <= window;
 	const points = {
 		estimate: readingPoints(recordedEstimate, pressure.systolic, tolerance.estimateMmHg),
 		systolic: readingPoints(recordedSystolic, pressure.systolic, tolerance.systolicMmHg),
@@ -167,9 +172,11 @@ export function buildDebrief(session: SessionState): DebriefReport {
 			referenceSystolic: pressure.systolic,
 			referenceDiastolic: pressure.diastolic,
 			persistentSounds,
-			systolicAccurate: accuracy("first-sound-recorded"),
-			diastolicAccurate: accuracy(diastolicType),
+			systolicAccurate: within(recordedSystolic, pressure.systolic, tolerance.systolicMmHg),
+			diastolicAccurate: within(recordedDiastolic, pressure.diastolic, tolerance.diastolicMmHg),
 			estimateAccurate: accuracy("pulse-reappearance-recorded"),
+			releasedEarly: session.attempts.some(attempt => attempt.accepted && attempt.inaccurate && attempt.event.type === "remaining-air-released"),
+			confirmationDropMmHg: clinicalParameters.confirmation.minDrop,
 		},
 		communication,
 		readiness,

@@ -11,7 +11,12 @@ import { foldedCuffVariants } from "./cuffVariants";
 
 const foldedCuffUrl = new URL("../../assets/Models/cuffs/folded-cuff.glb", import.meta.url).href;
 
-export async function buildCuffSet(scene: Scene, chairTray: Mesh): Promise<void> {
+/**
+ * The seven folded spare cuffs of Table 1, laid out in two rows on a flat surface
+ * centred at (x, z). They are scenery (R11): not pickable, so touching them never
+ * counts as an action or as a wrong one.
+ */
+export async function buildCuffSet(scene: Scene, surface: { x: number; z: number; topY: number }): Promise<void> {
 	const imported = await SceneLoader.ImportMeshAsync("", "", foldedCuffUrl, scene, undefined, ".glb");
 	const template = imported.meshes.find(mesh => mesh.getTotalVertices() > 0) as Mesh;
 	if (!template) throw new Error("Modelo de manguito não encontrado.");
@@ -20,11 +25,10 @@ export async function buildCuffSet(scene: Scene, chairTray: Mesh): Promise<void>
 	template.setParent(null);
 	importedRoot?.dispose();
 	const sourceSize = template.getBoundingInfo().boundingBox.extendSize.scale(2);
-	chairTray.computeWorldMatrix(true);
-	const bounds = chairTray.getBoundingInfo().boundingBox;
-	const centerX = (bounds.minimumWorld.x + bounds.maximumWorld.x) / 2;
-	const surfaceY = bounds.maximumWorld.y + 0.002;
-	const backZ = bounds.minimumWorld.z;
+	const centerX = surface.x;
+	const surfaceY = surface.topY + 0.002;
+	// The two rows span about 0.32 m front to back.
+	const backZ = surface.z - 0.16;
 	const set = new TransformNode("cuff-set", scene);
 	set.metadata = { logicalTarget: "cuffs", representation: "folded-storage" };
 
@@ -54,7 +58,7 @@ export async function buildCuffSet(scene: Scene, chairTray: Mesh): Promise<void>
 		root.position.set(x - (box.minimumWorld.x + box.maximumWorld.x) / 2,
 			surfaceY - box.minimumWorld.y, z - (box.minimumWorld.z + box.maximumWorld.z) / 2);
 		cuff.metadata = root.metadata;
-		cuff.isPickable = true;
+		cuff.isPickable = false;
 
 		// A tag travels with each cuff and remains legible even for neonatal sizes.
 		const tag = CreatePlane(`cuff-${variant.id}-label`, { width: slotWidth - 0.012, height: 0.035 }, scene);
@@ -62,6 +66,7 @@ export async function buildCuffSet(scene: Scene, chairTray: Mesh): Promise<void>
 		tag.position.set(0, 0.001, variant.foldedDepthM / 2 + 0.020);
 		tag.rotation.set(Math.PI / 2, 0, Math.PI);
 		tag.metadata = root.metadata;
+		tag.isPickable = false;
 		const texture = new DynamicTexture(`cuff-${variant.id}-label-texture`, { width: 768, height: 192 }, scene, true);
 		const context = texture.getContext() as CanvasRenderingContext2D;
 		context.fillStyle = "#edf4ee";

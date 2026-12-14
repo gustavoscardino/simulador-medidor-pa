@@ -1,6 +1,7 @@
 import { SimulationController } from "./SimulationController.js";
 import { defaultConfig } from "./auscultatoryScenario.js";
 import { clinicalParameters as parameters, eligibleCuffs, requiredMaterials } from "./clinicalParameters.js";
+import { reportedPressureResult } from "./finalResult.js";
 import type { ActionValue, InteractionEvent, MeasurementRecord, ScenarioConfig } from "./types.js";
 
 export class MockClock {
@@ -19,9 +20,16 @@ export function nextMockEvent(controller: SimulationController, clock: MockClock
 	if (!action) throw new Error("Simulação concluída.");
 	const state = controller.getSnapshot();
 	const { config } = state;
-	const observedSystolic = Number(state.observations["identify-systolic:first-sound-recorded"] ?? config.pressure.systolic);
-	const diastolicKey = config.persistentSounds ? "persistent-sounds:muffling-recorded" : "identify-diastolic:sound-disappearance-recorded";
-	const observedDiastolic = Number(state.observations[diastolicKey] ?? config.pressure.diastolic);
+	const reported = reportedPressureResult(state.observations);
+	const observedSystolic = reported?.systolic ?? config.pressure.systolic;
+	const observedDiastolic = reported?.diastolic ?? config.pressure.diastolic;
+	/** Lets the simulated deflation run until the cuff reaches the given pressure. */
+	const deflateTo = (target: number) => {
+		while (controller.getCuffPressure() > target) {
+			clock.advance(100);
+			controller.advancePressure(clock.now());
+		}
+	};
 	const record: MeasurementRecord = {
 		systolic: observedSystolic, diastolic: observedDiastolic, ...(config.persistentSounds ? { zero: 0 as const } : {}),
 		dateTime: "2026-10-02T10:00:00-03:00", arm: config.arm, position: "sentado",
@@ -29,16 +37,7 @@ export function nextMockEvent(controller: SimulationController, clock: MockClock
 	};
 	let value: ActionValue;
 	switch (action.rule) {
-		case "equals": {
-			if (action.type === "sounds-at-zero-confirmed") {
-				while (controller.getCuffPressure() > 0) {
-					clock.advance(100);
-					controller.advancePressure(clock.now());
-				}
-			}
-			value = action.expected;
-			break;
-		}
+		case "equals": value = action.expected; break;
 		case "materials": value = [...requiredMaterials]; break;
 		case "start-timer": value = true; break;
 		case "release-start-timer": value = 0; break;
@@ -53,46 +52,19 @@ export function nextMockEvent(controller: SimulationController, clock: MockClock
 		case "cuff": value = eligibleCuffs(config.patient.armCircumferenceCm)[0]; break;
 		case "offset": value = parameters.cuffOffset.minCm; break;
 		case "pulse-disappearance": value = config.pressure.systolic; break;
-		case "systolic": {
-			if (action.type === "first-sound-recorded") {
-				while (controller.getCuffPressure() > config.pressure.systolic) {
-					clock.advance(100);
-					controller.advancePressure(clock.now());
-				}
-				value = Math.round(controller.getCuffPressure() / 2) * 2;
-			} else value = config.pressure.systolic;
+		case "systolic": value = config.pressure.systolic; break;
+		case "heard-systolic": deflateTo(config.pressure.systolic - parameters.deflation.mmHgPerSecond * 2); value = true; break;
+		case "heard-diastolic": deflateTo(config.pressure.diastolic - 2); value = true; break;
+		case "heard-zero": deflateTo(0); value = 0; break;
+		// Listen 20–30 mmHg past the disappearance before releasing the air.
+		case "air-release": deflateTo(Math.max(0, config.pressure.diastolic - parameters.confirmation.minDrop - 2)); value = 0; break;
+		case "final-result": value = config.persistentSounds
+			? { systolic: config.pressure.systolic, diastolic: config.pressure.diastolic, zero: 0 }
+			: { systolic: config.pressure.systolic, diastolic: config.pressure.diastolic };
 			break;
-		}
-		case "diastolic": {
-			if (action.type === "sound-disappearance-recorded") {
-				while (controller.getCuffPressure() > config.pressure.diastolic) {
-					clock.advance(100);
-					controller.advancePressure(clock.now());
-				}
-				value = Math.round(controller.getCuffPressure() / 2) * 2;
-			} else value = config.pressure.diastolic;
-			break;
-		}
 		case "inflate": value = state.instruments.cuffPressure + parameters.inflation.increment; break;
 		case "inflate-stop": value = true; break;
 		case "deflation": value = parameters.deflation.mmHgPerSecond; break;
-		case "muffling": {
-			while (controller.getCuffPressure() > config.pressure.diastolic) {
-				clock.advance(100);
-				controller.advancePressure(clock.now());
-			}
-			value = Math.round(controller.getCuffPressure() / 2) * 2;
-			break;
-		}
-		case "confirmation": {
-			const target = Math.max(0, observedDiastolic - parameters.confirmation.minDrop);
-			while (controller.getCuffPressure() > target) {
-				clock.advance(100);
-				controller.advancePressure(clock.now());
-			}
-			value = Math.round(controller.getCuffPressure() / 2) * 2;
-			break;
-		}
 		case "readings": case "documentation": value = record; break;
 		default: {
 			const unhandled: never = action;

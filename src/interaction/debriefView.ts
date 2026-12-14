@@ -60,8 +60,9 @@ export function renderDebriefHtml(report: DebriefReport): string {
 		</div>
 
 		<div class="debrief-section">
-			<h4 class="debrief-section-title">📈 Valores Registrados — medida ${report.measurementScore}/100</h4>
+			<h4 class="debrief-section-title">📈 Resultado informado — medida ${report.measurementScore}/100</h4>
 			<ul class="debrief-list">
+				${readings.releasedEarly ? `<li>⚠ O ar foi liberado antes de confirmar o desaparecimento dos sons por ${readings.confirmationDropMmHg}–30 mmHg.</li>` : ""}
 				<li>${accuracyMark(readings.estimateAccurate)} Estimativa palpatória: ${reading(readings.recordedEstimate)} (referência do caso: ${readings.referenceSystolic} mmHg)</li>
 				<li>${accuracyMark(readings.systolicAccurate)} Sistólica: ${reading(readings.recordedSystolic)} (referência do caso: ${readings.referenceSystolic} mmHg)</li>
 				<li>${accuracyMark(readings.diastolicAccurate)} ${diastolicLabel(report)}: ${reading(readings.recordedDiastolic)} (referência do caso: ${readings.referenceDiastolic} mmHg)</li>

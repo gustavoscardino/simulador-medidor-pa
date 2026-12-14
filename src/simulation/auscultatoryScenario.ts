@@ -36,10 +36,13 @@ const entries: [string, string, ActionDefinition[]][] = [
 		action("inflation-stopped", "cuff", "Quando atingir 20–30 mmHg acima da estimativa, escolha iniciar a deflação.", { rule: "inflate-stop" }),
 	]],
 	["start-deflation", "Desinfle a 2 mmHg por segundo.", [action("deflation-started", "cuff", "Ajuste a deflação para 2 mmHg/s.", { rule: "deflation" })]],
-	["identify-systolic", "Identifique o primeiro som de Korotkoff, seguido de batidas regulares.", [action("first-sound-recorded", "gauge", "Registre a pressão do primeiro som.", { rule: "systolic" }), action("regular-beats-confirmed", "stethoscope", "Confirme as batidas regulares após o primeiro som.")]],
-	["identify-diastolic", "Identifique o desaparecimento dos sons (fase V).", [action("sound-disappearance-recorded", "gauge", "Registre a pressão no desaparecimento dos sons.", { rule: "diastolic" })]],
-	["confirm-disappearance", "Confirme o desaparecimento dos sons e libere o ar.", [action("disappearance-confirmed", "stethoscope", "Continue auscultando por mais 20–30 mmHg.", { rule: "confirmation" }), action("remaining-air-released", "cuff", "Libere todo o ar restante.", { rule: "equals", expected: 0 })]],
-	["persistent-sounds", "Se os sons persistirem até zero, registre sistólica/abafamento/zero.", [action("muffling-recorded", "gauge", "Registre a pressão no abafamento dos sons.", { rule: "muffling" }), action("sounds-at-zero-confirmed", "stethoscope", "Confirme a persistência dos sons até zero.", { rule: "equals", expected: 0 }), action("three-values-recorded", "record", "Registre sistólica/diastólica/zero.", { rule: "readings" })]],
+	// Items 19–22: the learner listens while the cuff deflates and memorises the readings;
+	// nothing is registered mid-measurement. Listening steps complete as the pressure
+	// passes the sounds, and the result is reported once, after the air is released.
+	["identify-systolic", "Identifique o primeiro som de Korotkoff, seguido de batidas regulares.", [action("first-sound-heard", "stethoscope", "Ausculte enquanto o manguito desinfla e memorize a pressão do primeiro som.", { rule: "heard-systolic" })]],
+	["identify-diastolic", "Identifique o desaparecimento dos sons (fase V).", [action("sounds-disappeared", "stethoscope", "Continue auscultando e memorize a pressão em que os sons desaparecem.", { rule: "heard-diastolic" })]],
+	["confirm-disappearance", "Confirme o desaparecimento dos sons e libere o ar.", [action("remaining-air-released", "cuff", "Continue auscultando por mais 20–30 mmHg e abra a válvula para liberar todo o ar.", { rule: "air-release" }), action("pressure-result-reported", "record", "Informe a pressão medida.", { rule: "final-result" })]],
+	["persistent-sounds", "Se os sons persistirem até zero, registre sistólica/abafamento/zero.", [action("sounds-at-zero-confirmed", "stethoscope", "Continue auscultando: memorize o abafamento e confirme os sons até zero.", { rule: "heard-zero" }), action("pressure-result-reported", "record", "Informe a pressão medida (sistólica/abafamento/zero).", { rule: "final-result" })]],
 	["inform-patient", "Informe os valores obtidos ao paciente.", [dialogue("results-communicated", "Informe os valores obtidos ao paciente.", { rule: "readings" })]],
 	["remove-cuff", "Retire o manguito.", [action("cuff-removed", "cuff", "Retire o manguito do paciente.")]],
 	["final-hand-hygiene", "Higienize as mãos após o procedimento.", [hygiene()]],

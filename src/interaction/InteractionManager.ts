@@ -36,6 +36,7 @@ import { buildDebrief, type DebriefReport } from "../simulation/debrief";
 import { auscultatoryScenario } from "../simulation/auscultatoryScenario";
 import { clinicalParameters, eligibleCuffs, requiredMaterials } from "../simulation/clinicalParameters";
 import type { ActionDefinition, CommunicationRecord, DialogueTopic, InteractionEvent, MeasurementRecord, SessionState, StepDefinition } from "../simulation/types";
+import { formatPressureResult, pressureResultChoices, reportedPressureResult } from "../simulation/finalResult";
 import { readinessObservationKeys } from "../simulation/readiness";
 
 interface TargetMeta {
@@ -71,6 +72,26 @@ const pressureInteractionSteps = [
 
 /** Palpatory estimate actions during which the cuff is pumped and deflated (item 14). */
 const valveActions = ["inflation-stopped", "deflation-started", "slow-deflation-performed", "estimation-air-released", "remaining-air-released"];
+
+/**
+ * Listening steps (items 19, 20 and the persistent-sounds branch) complete by themselves
+ * once the deflating cuff has passed the sound; the learner only listens and memorises.
+ * Thresholds match the engine's rules. The guided mode says what was just heard.
+ */
+const listeningSteps: Record<string, { reached: (pressure: number, config: SessionState["config"]) => boolean; value: true | 0; cue: string }> = {
+	"first-sound-heard": {
+		reached: (pressure, config) => pressure <= config.pressure.systolic - clinicalParameters.deflation.mmHgPerSecond * 2,
+		value: true, cue: "Primeiro som e batidas regulares: memorize a pressão em que o som começou.",
+	},
+	"sounds-disappeared": {
+		reached: (pressure, config) => pressure <= config.pressure.diastolic - 2,
+		value: true, cue: "Os sons desapareceram: memorize essa pressão e continue ouvindo por mais 20–30 mmHg.",
+	},
+	"sounds-at-zero-confirmed": {
+		reached: pressure => pressure <= 1,
+		value: 0, cue: "Os sons persistiram até zero: memorize também a pressão do abafamento.",
+	},
+};
 const palpatoryPressureActions = ["pulse-disappeared", "slow-deflation-performed", "pulse-reappearance-recorded", "estimation-air-released"];
 
 /** Highest pressure the gauge shows; the palpatory inflation stops there. */
@@ -155,6 +176,8 @@ export class InteractionManager {
 	private _cuffHoses: TransformNode | null = null;
 	private _handInstruments: HandInstruments | null = null;
 	private _xrDialogueTargets: Mesh[] = [];
+	/** Pick targets of the six final-result choices on the guidance slate. */
+	private _xrResultTargets: Mesh[] = [];
 	private _xrDialogueSkipTarget: Mesh | null = null;
 	private _xrDialogueSkipRoot: TransformNode | null = null;
 	private _xrDialogueSkipTexture: DynamicTexture | null = null;
@@ -233,6 +256,7 @@ export class InteractionManager {
 	public updatePressureDisplay(pressure: number): void {
 		const snapshot = this._app.getSimulationSnapshot();
 		this._audio.updateKorotkoff(snapshot, pressure);
+		this._completeListeningStep(snapshot, pressure);
 		this._checkOverInflation(snapshot, pressure);
 		const pulseState = this._guidanceCard?.querySelector("#hud-pulse-state");
 		if (pulseState && snapshot) pulseState.textContent = pressure < snapshot.config.pressure.systolic ? "palpável" : "ausente";
@@ -243,6 +267,33 @@ export class InteractionManager {
 		}
 		const liveValue = this._guidanceCard?.querySelector("#hud-cuff-pressure-value");
 		if (liveValue) liveValue.textContent = `${Math.round(pressure)} mmHg`;
+	}
+
+	/**
+	 * Completes a listening step once the cuff has passed its sound. Without guidance this
+	 * is silent, so the moment of the first sound or its disappearance is not revealed.
+	 */
+	private _completeListeningStep(snapshot: SessionState | null, pressure: number): void {
+		const action = this._app.getCurrentSimulationAction();
+		const listening = action && listeningSteps[action.type];
+		if (!snapshot || !action || !listening || !listening.reached(pressure, snapshot.config)) return;
+		const result = this._app.dispatchSimulationEvent({ type: action.type, target: action.target, value: listening.value });
+		if (!result?.accepted) return;
+		this._applyAcceptedVisual({ type: action.type, target: action.target, value: listening.value });
+		if (!this._isEvaluationMode()) {
+			this._showFeedback(listening.cue, true);
+			this._audio.playChime(true);
+		}
+		this._updateGuidance();
+	}
+
+	/** The learner's single answer to "what was the measured pressure?" (index into the choices). */
+	public reportPressureResult(choiceIndex: number): boolean {
+		const snapshot = this._app.getSimulationSnapshot();
+		if (!snapshot || this._app.getCurrentSimulationAction()?.type !== "pressure-result-reported") return false;
+		const choice = pressureResultChoices(snapshot.config)[choiceIndex];
+		if (!choice) return false;
+		return this.dispatchAction({ type: "pressure-result-reported", target: "record", value: choice });
 	}
 
 	private _animatePosition(node: TransformNode | Mesh, destination: Vector3): void {
@@ -294,7 +345,7 @@ export class InteractionManager {
 			case "chestpiece-placed":
 				this._chestpiece.show(this._cubitalFossa());
 				break;
-			case "three-values-recorded":
+			case "sounds-at-zero-confirmed":
 				// Auscultation is over: the chestpiece leaves the arm before the cuff comes off.
 				this._chestpiece.hide();
 				break;
@@ -711,7 +762,7 @@ export class InteractionManager {
 		const controls = new Set(this._instrumentControls);
 		return [
 			meshesOf("sanitizer-root"), meshesOf("alcohol-bottle-root"), meshesOf("cotton-dish-root"),
-			meshesOf("cuff-set"), single("Clipboard_blinn1_0"), single("fitted-cuff-sleeve"),
+			single("Clipboard_blinn1_0"), single("fitted-cuff-sleeve"),
 			...this._instrumentControls.map(control => [control]),
 			meshesOf("sphygmo-root").filter(mesh => !controls.has(mesh)),
 		].map(group => group.filter(mesh => mesh.isEnabled() && mesh.isVisible && mesh.visibility > 0))
@@ -775,15 +826,6 @@ export class InteractionManager {
 		if (action.type === "pulse-reappearance-recorded") return this._toggleDeflationControl();
 		if (action.target === "gauge" || action.type === "pulse-disappeared") return this.executeActiveActionFromScene();
 		return this._dispatchMisplacedNote("gauge", snapshot);
-	}
-
-	/** Unguided "confirm what I hear": correct only when the step asks for an auscultation finding. */
-	private _noteAuscultation(): boolean {
-		const action = this._app.getCurrentSimulationAction();
-		const snapshot = this._app.getSimulationSnapshot();
-		if (!action || !snapshot) return false;
-		if (action.target === "stethoscope" && pressureInteractionSteps.includes(snapshot.currentStepId ?? "")) return this.executeActiveActionFromScene();
-		return this._dispatchMisplacedNote("stethoscope", snapshot);
 	}
 
 	private _dispatchMisplacedNote(target: string, snapshot: SessionState): boolean {
@@ -1122,22 +1164,18 @@ export class InteractionManager {
 		ctx.fillText(`${Math.round(value)} mmHg`, cx, 318);
 		ctx.fillStyle = "#ffffff";
 		ctx.font = "21px 'Segoe UI', Arial, sans-serif";
-		const confirming = this._app.getCurrentSimulationAction()?.type === "disappearance-confirmed";
+		const releasing = this._app.getCurrentSimulationAction()?.type === "remaining-air-released";
 		const feedback = this._feedbackState;
-		const warning = feedback && !feedback.isSuccess && feedback.until > performance.now() && confirming;
+		const warning = feedback && !feedback.isSuccess && feedback.until > performance.now() && releasing;
 		if (warning) ctx.fillStyle = "#FFAB91";
-		const instruction = confirming && !this._isEvaluationMode()
-			? value === 0 ? "Pressão em zero. Confirme para prosseguir." : "Confirme 20–30 mmHg abaixo da leitura diastólica."
-			: this._xrPressureBoardInstruction;
+		const instruction = this._xrPressureBoardInstruction;
 		ctx.fillText(warning ? feedback.message : instruction || "Acompanhe a pressão do manguito.", cx, 356, 696);
 		ctx.textAlign = "left";
 
 		// Lay the controls out in equal widths across the row, each over its own target.
 		const controls = this._xrPressureBoardControls
 			.filter(control => value > 0 || control.logicalTarget !== "deflation-pause-action")
-			.slice(0, this._xrPressureBoardTargets.length)
-			.map(control => confirming && value === 0 && control.logicalTarget === "confirm-action"
-				? { ...control, label: "✓ Confirmar a 0 mmHg" } : control);
+			.slice(0, this._xrPressureBoardTargets.length);
 		const { top, height, left, gap } = boardRow;
 		const width = controls.length ? (boardRow.width - gap * (controls.length - 1)) / controls.length : 0;
 		ctx.font = `bold ${controls.length > 2 ? 22 : 26}px 'Segoe UI', Arial, sans-serif`;
@@ -1189,6 +1227,20 @@ export class InteractionManager {
 			target.metadata = { logicalTarget: "dialogue-topic", topicId: topic.id };
 			this._xrDialogueTargets.push(target);
 		});
+
+		for (let index = 0; index < 6; index++) {
+			const x = columns[index % 2];
+			const y = top + Math.floor(index / 2) * (rowHeight + rowGap);
+			const [localX, localY] = slateLocal(x + columnWidth / 2, y + rowHeight / 2);
+			const target = CreatePlane(`xr-result-choice-${index}`, { width: columnWidth / 1024 * 0.95, height: rowHeight / 512 * 0.5 }, this._scene);
+			target.parent = slateRoot;
+			target.position.set(localX, localY, -0.003);
+			target.material = targetMaterial;
+			target.isPickable = true;
+			target.metadata = { logicalTarget: "result-choice", choiceIndex: index };
+			target.setEnabled(false);
+			this._xrResultTargets.push(target);
+		}
 
 		const closeTarget = CreatePlane("xr-dialogue-close-target", { width: close.width / 1024 * 0.95, height: close.height / 512 * 0.5 }, this._scene);
 		closeTarget.parent = slateRoot;
@@ -1339,7 +1391,7 @@ export class InteractionManager {
 		}
 		if (logicalTarget === "inflate-action") return this._dispatchInflationIncrement();
 		if (logicalTarget === "note-reading") return this._noteReading();
-		if (logicalTarget === "note-auscultation") return this._noteAuscultation();
+		if (logicalTarget === "result-choice") return this.reportPressureResult(Number(mesh.metadata?.choiceIndex));
 		if (logicalTarget === "deflation-pause-action") {
 			return this._toggleDeflationControl();
 		}
@@ -1598,30 +1650,22 @@ export class InteractionManager {
 			case "deflation-started":
 				event = { type: action.type, target: "cuff", value: 2 };
 				break;
-			case "first-sound-recorded":
-				event = { type: action.type, target: "gauge", value: this._roundedReading(snapshot.instruments.cuffPressure) };
-				break;
-			case "regular-beats-confirmed":
+			case "first-sound-heard":
+			case "sounds-disappeared":
 				event = { type: action.type, target: "stethoscope", value: true };
 				break;
-			case "sound-disappearance-recorded":
-			case "muffling-recorded":
-				event = { type: action.type, target: "gauge", value: this._roundedReading(snapshot.instruments.cuffPressure) };
-				break;
-			case "disappearance-confirmed": {
-				event = { type: action.type, target: "stethoscope", value: this._roundedReading(snapshot.instruments.cuffPressure) };
-				break;
-			}
+			case "pressure-result-reported":
+				// The result is the learner's own answer: it is never filled in for them.
+				this._showFeedback("Escolha no painel a pressão que você mediu.", false);
+				return false;
 			case "cuff-removed":
 				event = { type: action.type, target: "cuff", value: true };
 				break;
-			case "three-values-recorded":
 			case "measurement-documented": {
-				const measuredSystolic = Number(snapshot.observations["identify-systolic:first-sound-recorded"] ?? config.pressure.systolic);
-				const diastolicObservation = config.persistentSounds
-					? "persistent-sounds:muffling-recorded"
-					: "identify-diastolic:sound-disappearance-recorded";
-				const measuredDiastolic = Number(snapshot.observations[diastolicObservation] ?? config.pressure.diastolic);
+				// The record carries the learner's reported result.
+				const reported = reportedPressureResult(snapshot.observations);
+				const measuredSystolic = reported?.systolic ?? config.pressure.systolic;
+				const measuredDiastolic = reported?.diastolic ?? config.pressure.diastolic;
 				const record: MeasurementRecord = {
 					systolic: measuredSystolic,
 					diastolic: measuredDiastolic,
@@ -1727,9 +1771,11 @@ export class InteractionManager {
 			if (result.inaccurate) {
 				// Any reading is recorded; only the tutorial says it is off. Without guidance it shows in the debrief.
 				const guided = !this._isEvaluationMode();
+				const neutral = event.type === "pressure-result-reported" ? "Resultado registrado."
+					: event.type === "remaining-air-released" ? "Ar liberado." : "Leitura registrada.";
 				this._showFeedback(guided
 					? result.feedback
-					: "Leitura registrada.", !guided);
+					: neutral, !guided);
 				this._audio.playChime(!guided);
 				this._updateGuidance();
 				return true;
@@ -2171,8 +2217,9 @@ export class InteractionManager {
 		this._speaking = true;
 		const snapshot = this._app.getSimulationSnapshot()!;
 		const config = snapshot.config;
-		const systolic = snapshot.observations["identify-systolic:first-sound-recorded"];
-		const diastolic = snapshot.observations[config.persistentSounds ? "persistent-sounds:muffling-recorded" : "identify-diastolic:sound-disappearance-recorded"];
+		const reported = reportedPressureResult(snapshot.observations);
+		const systolic = reported?.systolic ?? config.pressure.systolic;
+		const diastolic = reported?.diastolic ?? config.pressure.diastolic;
 		const result = `Profissional: Sua pressão medida foi ${systolic} por ${diastolic} milímetros de mercúrio.${config.persistentSounds ? " Os sons persistiram até zero; o abafamento foi registrado." : ""}`;
 		const patientResults = this._dialogueAudio.hasNaturalPack ? naturalPatient.results : dialoguePhrases["results-patient"];
 		const reply = config.patient.voiceProfile === "female" ? patientResults.replace("Obrigado", "Obrigada") : patientResults;
@@ -2242,6 +2289,7 @@ export class InteractionManager {
 		this._guidanceCard.classList.remove("spoken-dialogue-hud");
 		const dialoguePanel = this._dialogueOpen && !snapshot.completed;
 		this._xrDialogueTargets.forEach(target => target.setEnabled(dialoguePanel && target !== this._xrDialogueSkipTarget));
+		this._xrResultTargets.forEach(target => target.setEnabled(false));
 
 		if (snapshot.completed) {
 			this._renderCompletionHUD(snapshot);
@@ -2259,7 +2307,107 @@ export class InteractionManager {
 			return;
 		}
 
+		if (this._app.getCurrentSimulationAction()?.type === "pressure-result-reported") {
+			this._renderResultHUD(snapshot);
+			return;
+		}
+
 		this._renderPhysicalGuidanceHUD(snapshot);
+	}
+
+	/**
+	 * The single final response (R13): after releasing the air, the learner picks the
+	 * pressure they measured among six choices, on the panel and on the wall slate.
+	 */
+	private _renderResultHUD(snapshot: SessionState): void {
+		if (!this._guidanceCard) return;
+		const choices = pressureResultChoices(snapshot.config);
+		const question = snapshot.config.persistentSounds
+			? "Qual foi a pressão medida? (sistólica / abafamento / zero)"
+			: "Qual foi a pressão medida? (sistólica / diastólica)";
+		this._arrowRoot?.setEnabled(false);
+		this._xrConfirmationTarget?.setEnabled(false);
+		this._xrInflateTarget?.setEnabled(false);
+		this._xrDeflationPauseTarget?.setEnabled(false);
+		// The emptied gauge stays visible beside the patient, pointing to the answer.
+		this._xrPressureBoardControls = [];
+		this._xrPressureBoardInstruction = "Responda no quadro da parede: qual foi a pressão medida?";
+		this._xrPressureBoardPulse = false;
+		this._renderXrPressureBoard(snapshot.instruments.cuffPressure);
+		const progressPercent = this._getProgressPercent(snapshot);
+		this._guidanceCard.innerHTML = `
+			<div class="guidance-header">
+				<span class="step-counter-badge">Progresso geral: ${progressPercent}%</span>
+				<span class="step-target-badge">📋 Resultado da medida</span>
+			</div>
+			<h3 class="step-headline">${question}</h3>
+			<p class="step-detail">Informe uma única vez os valores que você ouviu durante a deflação.</p>
+			<div class="result-choices">
+				${choices.map((choice, index) => `<button class="step-action-button result-choice" type="button" data-choice="${index}">${formatPressureResult(choice)}</button>`).join("")}
+			</div>
+			<div class="step-actions-row">
+				<button id="hud-open-dialogue-btn" class="button secondary" type="button" style="width: 100%;">💬 Diálogo com o Paciente (Ações Não-Bloqueantes)</button>
+			</div>
+			<div class="step-toast-feedback" id="hud-toast" hidden></div>
+		`;
+		if (!this._isEvaluationMode()) this._guidanceCard.querySelector("#hud-open-dialogue-btn")?.remove();
+		this._guidanceCard.querySelector("#hud-open-dialogue-btn")?.addEventListener("click", () => this.openDialogueModal());
+		this._guidanceCard.querySelectorAll<HTMLButtonElement>(".result-choice").forEach(button => {
+			button.addEventListener("click", () => this.reportPressureResult(Number(button.dataset.choice)));
+		});
+		this._renderXrSlateResult(question, choices.map(formatPressureResult), progressPercent);
+		this._xrResultTargets.forEach(target => target.setEnabled(true));
+	}
+
+	private _renderXrSlateResult(question: string, labels: string[], progressPercent: number): void {
+		if (!this._xrSlateTexture) return;
+		const ctx = this._xrSlateTexture.getContext() as unknown as CanvasRenderingContext2D;
+		const w = 1024, h = 512;
+		ctx.clearRect(0, 0, w, h);
+		ctx.fillStyle = "rgba(10, 35, 45, 0.96)";
+		ctx.strokeStyle = "rgba(0, 229, 255, 0.9)";
+		ctx.lineWidth = 6;
+		ctx.beginPath();
+		ctx.roundRect(10, 10, w - 20, h - 20, 28);
+		ctx.fill();
+		ctx.stroke();
+		ctx.fillStyle = "#00E5FF";
+		ctx.font = "bold 30px 'Segoe UI', Arial, sans-serif";
+		ctx.fillText("📋 RESULTADO DA MEDIDA", 40, 64);
+		ctx.fillStyle = "#FFFFFF";
+		ctx.font = "22px 'Segoe UI', Arial, sans-serif";
+		ctx.fillText(question, 40, 100, 944);
+		const { top, rowHeight, rowGap, columns, columnWidth } = dialogueGrid;
+		labels.forEach((label, index) => {
+			const x = columns[index % 2];
+			const y = top + Math.floor(index / 2) * (rowHeight + rowGap);
+			ctx.fillStyle = "rgba(0, 229, 255, 0.14)";
+			ctx.strokeStyle = "rgba(0, 229, 255, 0.6)";
+			ctx.lineWidth = 2;
+			ctx.beginPath();
+			ctx.roundRect(x, y, columnWidth, rowHeight, 12);
+			ctx.fill();
+			ctx.stroke();
+			ctx.fillStyle = "#FFFFFF";
+			ctx.font = "bold 32px 'Segoe UI', Arial, sans-serif";
+			ctx.textAlign = "center";
+			ctx.fillText(label, x + columnWidth / 2, y + 47);
+			ctx.textAlign = "left";
+		});
+		ctx.fillStyle = "#B2EBF2";
+		ctx.font = "20px 'Segoe UI', Arial, sans-serif";
+		ctx.fillText("Toque ou aponte para a sua resposta. Ela é informada uma única vez.", 40, 400, 944);
+		ctx.fillStyle = "#81D4FA";
+		ctx.font = "22px 'Segoe UI', Arial, sans-serif";
+		ctx.fillText(`PROGRESSO GERAL: ${progressPercent}%`, 40, 475);
+		ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
+		ctx.fillRect(340, 457, 640, 18);
+		ctx.fillStyle = "#00E5FF";
+		ctx.fillRect(340, 457, 640 * (progressPercent / 100), 18);
+		this._xrSlateTexture.update();
+		if (this._xrSlatePlane) {
+			this._xrSlatePlane.scaling.setAll(1);
+		}
 	}
 
 	private _renderPhysicalGuidanceHUD(snapshot: SessionState): void {
@@ -2331,8 +2479,8 @@ export class InteractionManager {
 				<button id="hud-confirm-action" class="step-action-button" type="button">✓ ${confirmationLabel}</button>
 			</div>
 		` : "";
-		const firstSoundHint = action.type === "first-sound-recorded"
-			? `<p class="step-detail">Ao ouvir a primeira batida, pause a deflação para manter a leitura e então registre a pressão exibida.</p>`
+		const firstSoundHint = guided && (listeningSteps[action.type] || action.type === "remaining-air-released")
+			? `<p class="step-detail">Apenas ouça enquanto o manguito desinfla e memorize as pressões do primeiro som e do desaparecimento dos sons. Você informará o resultado uma única vez, no fim.</p>`
 			: "";
 		const pressureNow = snapshot.instruments.cuffPressure;
 		const estimate = Number(snapshot.observations["estimate-systolic:pulse-reappearance-recorded"] ?? 0);
@@ -2374,10 +2522,9 @@ export class InteractionManager {
 				<button id="hud-neutral-bulb" class="step-action-button secondary" type="button">＋ Apertar a pera</button>
 				<button id="hud-neutral-valve" class="step-action-button secondary" type="button">🔧 Girar a válvula</button>
 			</div>
-			<div class="step-actions-row">
+			${step.id === "estimate-systolic" ? `<div class="step-actions-row">
 				<button id="hud-note-reading" class="step-action-button" type="button">📝 Anotar leitura</button>
-				${auscultating ? '<button id="hud-note-auscultation" class="step-action-button" type="button">👂 Confirmar ausculta</button>' : ""}
-			</div>
+			</div>` : ""}
 		` : "";
 		const inflationHtml = canInflate && guided ? `
 			<div class="step-actions-row">
@@ -2403,7 +2550,9 @@ export class InteractionManager {
 		this._xrPressureBoardInstruction = !pressureBoardActive
 			? "Acompanhe a leitura do manguito durante a medida."
 			: action.rule === "estimation-wait" ? "Manguito vazio. Aguarde 30 segundos antes da próxima medida."
-			: !guided ? "Use a pera e a válvula; anote a leitura no momento certo."
+			: !guided ? (auscultating ? "Use a pera e a válvula; ouça e memorize as pressões." : "Use a pera e a válvula; anote a leitura no momento certo.")
+			: listeningSteps[action.type] ? "Ouça e memorize as pressões; a válvula pausa a deflação."
+			: action.type === "remaining-air-released" ? "Ouça mais 20–30 mmHg e toque a válvula para liberar o ar."
 			: action.type === "pulse-disappeared" ? "Infle até o pulso desaparecer; se quiser, acrescente 10 mmHg e então abra a válvula."
 			: isPumpingStep ? "Segure a pera; afrouxe e aperte para inflar." : "Toque a válvula com o indicador da mão livre.";
 		const boardControls: Array<{ label: string; logicalTarget: string }> = [];
@@ -2413,8 +2562,8 @@ export class InteractionManager {
 			if (confirmationLabel) boardControls.push({ label: `✓ ${confirmationLabel}`, logicalTarget: "confirm-action" });
 		} else if (pressurePhase) {
 			if (deflationControlLabel) boardControls.push({ label: deflationControlLabel, logicalTarget: "deflation-pause-action" });
-			boardControls.push({ label: "📝 Anotar leitura", logicalTarget: "note-reading" });
-			if (auscultating) boardControls.push({ label: "👂 Confirmar ausculta", logicalTarget: "note-auscultation" });
+			// Readings are noted only for the palpatory estimate; the auscultation is answered at the end.
+			if (step.id === "estimate-systolic") boardControls.push({ label: "📝 Anotar leitura", logicalTarget: "note-reading" });
 		}
 		this._xrPressureBoardControls = boardControls;
 		this._xrPressureBoardPulse = this._app.getGuidanceMode() !== "tutorial" && step.id === "estimate-systolic" && palpatoryPressureActions.includes(action.type)
@@ -2498,7 +2647,6 @@ export class InteractionManager {
 		this._guidanceCard.querySelector("#hud-neutral-bulb")?.addEventListener("click", () => this._useInstrumentControl("instrument-bulb"));
 		this._guidanceCard.querySelector("#hud-neutral-valve")?.addEventListener("click", () => this._useInstrumentControl("instrument-valve"));
 		this._guidanceCard.querySelector("#hud-note-reading")?.addEventListener("click", () => this._noteReading());
-		this._guidanceCard.querySelector("#hud-note-auscultation")?.addEventListener("click", () => this._noteAuscultation());
 
 		const gotoBtn = this._guidanceCard.querySelector("#hud-goto-station-button") as HTMLButtonElement | null;
 		gotoBtn?.addEventListener("click", () => {
@@ -2523,13 +2671,7 @@ export class InteractionManager {
 			case "deflation-started": return "Iniciar deflação";
 			case "estimation-air-released": return "Liberar todo o ar";
 			case "remaining-air-released": return "Liberar o ar restante";
-			case "regular-beats-confirmed": return "Confirmar batidas regulares";
-			case "disappearance-confirmed": return "Confirmar após 20–30 mmHg";
-			case "sounds-at-zero-confirmed": return "Confirmar sons até zero";
 			case "pulse-reappearance-recorded": return null;
-			case "first-sound-recorded": return "Registrar primeiro som";
-			case "sound-disappearance-recorded": return "Registrar diastólica (fim do som)";
-			case "muffling-recorded": return "Registrar pressão de abafamento";
 			default: return null;
 		}
 	}
@@ -2941,7 +3083,7 @@ export class InteractionManager {
 	private _showFeedback(message: string, isSuccess: boolean): void {
 		this._feedbackState = { message: (isSuccess ? "✓ " : "⚠ ") + message, isSuccess, until: performance.now() + 3800 };
 		this._applyFeedback();
-		if (this._xrPressureBoardActive && this._app.getCurrentSimulationAction()?.type === "disappearance-confirmed") {
+		if (this._xrPressureBoardActive && this._app.getCurrentSimulationAction()?.type === "remaining-air-released") {
 			this._renderXrPressureBoard(this._app.getSimulationSnapshot()?.instruments.cuffPressure ?? 0);
 		}
 	}
@@ -3031,6 +3173,8 @@ export class InteractionManager {
 		this._xrPressureBoardTargets.forEach(target => target.dispose());
 		this._xrPressureBoardTargets = [];
 		this._xrDialogueTargets.forEach(target => target.dispose());
+		this._xrResultTargets.forEach(target => target.dispose());
+		this._xrResultTargets = [];
 		this._xrDialogueTargets = [];
 		this._xrDialogueSkipRoot?.dispose(false, true);
 		this._xrDialogueSkipRoot = null;

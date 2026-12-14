@@ -1,5 +1,13 @@
 export type StepStatus = "pending" | "active" | "completed" | "skipped";
-export type ActionValue = string | number | boolean | string[] | MeasurementRecord;
+export type ActionValue = string | number | boolean | string[] | MeasurementRecord | PressureResult;
+
+/** The pressure the learner reports once, at the end of auscultation (checklist items 19–22). */
+export interface PressureResult {
+	systolic: number;
+	diastolic: number;
+	/** Present (0) when the sounds persisted to zero: systolic/muffling/zero. */
+	zero?: 0;
+}
 
 export interface MeasurementRecord {
 	systolic: number;
@@ -21,9 +29,10 @@ export interface InteractionEvent {
 export type ValidationRule =
 	| "equals" | "materials" | "patient-name" | "patient-birth"
 	| "exercise" | "intake" | "start-timer" | "rest" | "circumference"
-	| "cuff" | "offset" | "pulse-disappearance" | "systolic" | "diastolic"
+	| "cuff" | "offset" | "pulse-disappearance" | "systolic"
 	| "release-start-timer" | "estimation-wait" | "inflate" | "deflation"
-	| "inflate-stop" | "muffling" | "confirmation" | "readings" | "documentation" | "chestpiece";
+	| "inflate-stop" | "heard-systolic" | "heard-diastolic" | "heard-zero" | "air-release" | "final-result"
+	| "readings" | "documentation" | "chestpiece";
 
 // Only equality has a literal expected value; other rules derive requirements from state.
 export type ActionCondition =

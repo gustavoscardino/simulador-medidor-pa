@@ -59,12 +59,15 @@ try {
 		testApp.getInteractionManager()._dialogueAudio.getClip = () => undefined;
 	});
 
-	// --- Props exist, alcohol/cotton are the disinfection target, the tape is absent.
+	// --- Props exist, alcohol/cotton are the disinfection target; spare cuffs and tape are scenery (R11).
 	assert.deepEqual(await run(() => {
 		const scene = testApp._scene;
 		const alcohol = scene.getMeshByName("alcohol-bottle-body");
 		const cotton = scene.getMeshByName("cotton-dish-body");
 		const tape = scene.getMeshByName("measuring-tape-coil");
+		const cuffSet = scene.getTransformNodeByName("cuff-set");
+		const spareCuffs = cuffSet?.getChildTransformNodes(true) ?? [];
+		const sceneryPickable = [...(cuffSet?.getChildMeshes() ?? []), ...(scene.getTransformNodeByName("measuring-tape-root")?.getChildMeshes() ?? [])].some(mesh => mesh.isPickable);
 		const tray = scene.getMeshByName("tray").getBoundingInfo().boundingBox;
 		const inside = mesh => {
 			mesh.computeWorldMatrix(true);
@@ -74,10 +77,11 @@ try {
 		return {
 			alcohol: alcohol.metadata.logicalTarget, cotton: cotton.metadata.logicalTarget,
 			alcoholPickable: alcohol.isPickable, cottonPickable: cotton.isPickable, tapePresent: Boolean(tape),
+			spareCuffs: spareCuffs.length, sceneryPickable,
 			alcoholOnTray: inside(alcohol), cottonOnTray: inside(cotton),
 			labels: ["alcohol-bottle-label", "cotton-dish-label"].every(name => !!scene.getMeshByName(name)),
 		};
-	}), { alcohol: "disinfection-supplies", cotton: "disinfection-supplies", alcoholPickable: true, cottonPickable: true, tapePresent: false, alcoholOnTray: true, cottonOnTray: true, labels: true });
+	}), { alcohol: "disinfection-supplies", cotton: "disinfection-supplies", alcoholPickable: true, cottonPickable: true, tapePresent: true, spareCuffs: 7, sceneryPickable: false, alcoholOnTray: true, cottonOnTray: true, labels: true });
 
 	// --- Item 2 in two parts: soak the cotton, then wipe the chestpiece and the earpieces in order.
 	const state = () => evaluate("testApp.getSimulationSnapshot().currentStepId + ':' + testApp.getCurrentSimulationAction().type");
@@ -197,25 +201,32 @@ try {
 		if (type === "pulse-disappeared" && snapshot.instruments.cuffPressure < snapshot.config.pressure.systolic) return manager._dispatchInflationIncrement();
 		// Deflation runs at 2 mmHg/s; jump simulated time to the pressure each reading needs.
 		const { systolic, diastolic } = snapshot.config.pressure;
-		const target = { "first-sound-recorded": systolic, "sound-disappearance-recorded": diastolic, "disappearance-confirmed": 0 }[type];
+		// Listening completes by itself once the deflation passes each sound; the air is
+		// released after listening 20–30 mmHg past the disappearance.
+		const target = { "first-sound-heard": systolic - 4, "sounds-disappeared": diastolic - 2, "remaining-air-released": diastolic - 22 }[type];
 		const current = testApp._simulation.getCuffPressure();
 		if (target !== undefined && current > target) {
 			testApp.advanceSimulatedTime((current - target) / 2 * 1000);
-			// Apply the jump now, as the render loop would, so the reading is the one on the gauge.
+			// Apply the jump now, as the render loop would.
 			testApp._simulation.advancePressure(testApp.getSimulatedTime());
 		}
-		if (type === "regular-beats-confirmed") {
-			const chestpiece = testApp._scene.getMeshByName("stethoscope-chestpiece-diaphragm");
-			if (!chestpiece?.isPickable || !manager.handleMeshInteraction(chestpiece)) throw new Error("Chestpiece confirmation failed");
+		if (type === "first-sound-heard" || type === "sounds-disappeared") {
+			manager.updatePressureDisplay(testApp._simulation.getCuffPressure());
+			if (testApp.getCurrentSimulationAction()?.type === type) throw new Error(`Listening step ${type} did not complete`);
 			return true;
 		}
-		if (type === "disappearance-confirmed") {
-			manager.updatePressureDisplay(0);
-			const button = testApp._scene.getMeshByName("xr-pressure-board-control-0");
-			if (button.metadata.logicalTarget !== "confirm-action" || !manager.handleMeshInteraction(button)) {
-				throw new Error("Zero-pressure confirmation failed");
-			}
-			if (!testApp.getSimulationSnapshot().attempts.at(-1).inaccurate) throw new Error("Late confirmation not flagged");
+		if (type === "remaining-air-released") {
+			if (!manager.executeActiveActionFromScene()) throw new Error("Air release failed");
+			if (testApp.getSimulationSnapshot().attempts.at(-1).inaccurate) throw new Error("Release after the confirmation window was flagged");
+			return true;
+		}
+		if (type === "pressure-result-reported") {
+			// Answer on the XR slate with the choice matching the case.
+			const buttons = [...document.querySelectorAll(".result-choice")];
+			const index = buttons.findIndex(button => button.textContent.startsWith(`${systolic}/${diastolic} `));
+			const choice = testApp._scene.getMeshByName(`xr-result-choice-${index}`);
+			if (index < 0 || !choice?.isEnabled() || !manager.handleMeshInteraction(choice)) throw new Error("Final result choice failed");
+			if (testApp.getSimulationSnapshot().attempts.at(-1).inaccurate) throw new Error("Correct result was flagged");
 			return true;
 		}
 		if (type === "measurement-documented") return manager.handleMeshInteraction(testApp._scene.getMeshByName("Clipboard_blinn1_0"));
@@ -288,7 +299,7 @@ try {
 	for (let guard = 0; guard < 200 && !(await evaluate("testApp.getSimulationSnapshot().completed")); guard++) {
 		const action = await evaluate("testApp.getCurrentSimulationAction()?.type");
 		const visible = await evaluate("testApp.getInteractionManager()._chestpiece.isVisible");
-		if (["rapid-inflation-increment", "inflation-stopped", "deflation-started", "first-sound-recorded", "regular-beats-confirmed", "sound-disappearance-recorded", "disappearance-confirmed", "remaining-air-released"].includes(action)) {
+		if (["rapid-inflation-increment", "inflation-stopped", "deflation-started", "first-sound-heard", "sounds-disappeared", "remaining-air-released"].includes(action)) {
 			assert.equal(visible, true, `chestpiece stays during ${action}`);
 		}
 		await advance();
@@ -317,7 +328,7 @@ try {
 		.concat(["sphygmo-root", "measurement-stand"].map(name => testApp._scene.getTransformNodeByName(name)?.isEnabled()))`), [true, true, true], "a reset brings the cuff equipment back");
 
 	assert.deepEqual(errors, [], "no page exceptions");
-	console.log("Supply props check passed: alcohol/cotton as disinfection target, the tape is absent, chestpiece on the cubital fossa during auscultation, cuff equipment put away after removal, removal and reset, no page exceptions.");
+	console.log("Supply props check passed: alcohol/cotton as disinfection target, spare cuffs and tape as scenery, listening without registrations and one final result, chestpiece on the cubital fossa during auscultation, cuff equipment put away after removal, removal and reset, no page exceptions.");
 } finally {
 	socket.close();
 }

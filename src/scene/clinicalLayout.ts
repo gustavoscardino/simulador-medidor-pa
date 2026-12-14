@@ -77,6 +77,18 @@ export const clinicalLayout = {
 		cotton: [-1.23, -1.785] as [number, number],
 	},
 
+	/**
+	 * Spare cuffs and the measuring tape, shown on the counter beside the supply table
+	 * for representation only (R11): the fitted cuff is preselected, so they add no
+	 * sizing or fitting action and are not pickable. X/Z in metres; the counter top's
+	 * height comes from a downward ray at load time.
+	 */
+	roomProps: {
+		cuffSet: { center: [0.05, -1.99] as [number, number] },
+		tape: { x: 0.55, z: -1.70, rotationY: -0.25 },
+		counterTopFallbackY: 0.86,
+	},
+
 	chair: { position: [-1.15, 0.02, -1.25] as Vec3, rotationY: Math.PI / 2, scale: 0.035 },
 	patient: { position: [-1.04, 0.332, -1.095] as Vec3, rotationY: Math.PI / 2, scale: 1.0 },
 

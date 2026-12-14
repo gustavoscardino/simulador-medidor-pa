@@ -50,7 +50,8 @@ test("ordinary path completes only applicable objectives and leaves cuff removed
 	assert.equal(Object.values(session.steps).filter(step => step.status === "completed").length, 25);
 	assert.equal(session.instruments.cuffPressure, 0);
 	assert.equal(session.instruments.cuffAttached, false);
-	assert.equal(elapsedMs, 377000);
+	// The fixture listens 22 mmHg past the disappearance before releasing the air.
+	assert.equal(elapsedMs, 378000);
 	assert.equal(timeLabel, "Tempo simulado");
 });
 test("persistent sounds branch occurs during deflation and records three values", () => {
@@ -91,14 +92,18 @@ for (const patientCase of patientCases) {
 			assert.equal(context.controller.dispatch({ type: "name-confirmed", target: "patient", value: "Ana" }).accepted, false);
 			until(context, "birth-date-confirmed");
 			assert.equal(context.controller.dispatch({ type: "birth-date-confirmed", target: "patient", value: "1980-05-12" }).accepted, false);
-			until(context, "first-sound-recorded");
-			// Any gauge value is recorded, so the debrief can show it; Ana's 118 is flagged for this patient.
-			const recorded = context.controller.dispatch({ type: "first-sound-recorded", target: "gauge", value: 118 });
+			until(context, "pressure-result-reported");
+			// Any final result is recorded, so the debrief can show it; Ana's 118/66 is flagged for this patient.
+			const anaResult = patientCase.config.persistentSounds ? { systolic: 118, diastolic: 66, zero: 0 } : { systolic: 118, diastolic: 66 };
+			const recorded = context.controller.dispatch({ type: "pressure-result-reported", target: "record", value: anaResult });
 			assert.equal(recorded.accepted, true);
 			assert.equal(recorded.inaccurate, true);
 			until(context, "measurement-documented");
+			// The record must carry the learner's own result, not the case reference.
 			const event = nextMockEvent(context.controller, context.clock);
-			assert.equal(context.controller.dispatch({ ...event, value: { ...event.value, systolic: 118, diastolic: 66 } }).accepted, false);
+			const { systolic, diastolic } = patientCase.config.pressure;
+			assert.equal(context.controller.dispatch({ ...event, value: { ...event.value, systolic, diastolic } }).accepted, false);
+			assert.equal(context.controller.dispatch(event).accepted, true);
 		});
 	}
 }
@@ -234,45 +239,48 @@ test("inflation validates increments and deflation rate", () => {
 	assert.equal(context.controller.getSnapshot().instruments.cuffPressure, 140);
 	assert.equal(context.controller.dispatch({ type: "deflation-started", target: "cuff", value: 3 }).accepted, false);
 });
-test("phase V records near silence, then confirmation requires a further drop before release", () => {
+test("listening completes only after the sounds pass, and an early release is flagged", () => {
 	const context = setup();
-	until(context, "sound-disappearance-recorded");
-	const record = { type: "sound-disappearance-recorded", target: "gauge" };
-	assert.equal(context.controller.dispatch({ ...record, value: 64 }).accepted, true);
-	assert.ok(!context.controller.getSnapshot().attempts.at(-1).inaccurate);
-	assert.equal(context.controller.dispatch({ type: "remaining-air-released", target: "cuff", value: 0 }).accepted, false);
-	assert.equal(context.controller.dispatch({ type: "disappearance-confirmed", target: "stethoscope", value: 45 }).accepted, false);
-	assert.equal(context.controller.dispatch({ type: "disappearance-confirmed", target: "stethoscope", value: 44 }).accepted, true);
+	const { controller, clock } = context;
+	until(context, "first-sound-heard");
+	// No reading is registered mid-measurement: the step waits for the deflation.
+	assert.equal(controller.dispatch({ type: "first-sound-heard", target: "stethoscope", value: true }).accepted, false);
+	until(context, "sounds-disappeared");
+	assert.equal(controller.dispatch({ type: "sounds-disappeared", target: "stethoscope", value: true }).accepted, false);
+	clock.advance((controller.getCuffPressure() - 64) / clinicalParameters.deflation.mmHgPerSecond * 1000);
+	assert.equal(controller.dispatch({ type: "sounds-disappeared", target: "stethoscope", value: true }).accepted, true);
+	// Releasing at 64 mmHg skips the 20–30 mmHg confirmation: accepted, but flagged.
+	const early = controller.dispatch({ type: "remaining-air-released", target: "cuff", value: 0 });
+	assert.deepEqual([early.accepted, early.inaccurate], [true, true]);
+	assert.match(early.feedback, /antes de confirmar/);
+	assert.equal(controller.getCuffPressure(), 0);
+	assert.equal(controller.getCurrentAction().type, "pressure-result-reported");
 });
 
-test("at zero a missed confirmation window can be completed with a debrief penalty", () => {
+test("releasing the air after listening long enough is not flagged, even at zero", () => {
 	const context = setup();
-	until(context, "disappearance-confirmed");
+	until(context, "remaining-air-released");
 	const { controller, clock } = context;
-	const event = { type: "disappearance-confirmed", target: "stethoscope", value: 0 };
-	assert.equal(controller.dispatch(event).accepted, false);
 	clock.advance(controller.getCuffPressure() / clinicalParameters.deflation.mmHgPerSecond * 1000 + 1000);
-	assert.equal(controller.dispatch(event).inaccurate, true);
-	assert.equal(controller.getCurrentAction().type, "remaining-air-released");
+	const late = controller.dispatch({ type: "remaining-air-released", target: "cuff", value: 0 });
+	assert.deepEqual([late.accepted, Boolean(late.inaccurate)], [true, false]);
+	assert.equal(controller.getCurrentAction().type, "pressure-result-reported");
 });
 
 for (const lateReading of [62, 0]) {
-	test(`a late diastolic of ${lateReading} mmHg is saved and lowers both scores`, () => {
+	test(`a final diastolic of ${lateReading} mmHg is saved and lowers both scores`, () => {
 		const context = setup();
-		const { controller, clock } = context;
-		until(context, "sound-disappearance-recorded");
-		clock.advance((controller.getCuffPressure() - lateReading) / clinicalParameters.deflation.mmHgPerSecond * 1000);
-		controller.advancePressure(clock.now());
-		const value = Math.round(controller.getCuffPressure() / 2) * 2;
-		assert.equal(value, lateReading);
-		const result = controller.dispatch({ type: "sound-disappearance-recorded", target: "gauge", value });
+		const { controller } = context;
+		until(context, "pressure-result-reported");
+		const result = controller.dispatch({ type: "pressure-result-reported", target: "record", value: { systolic: defaultConfig.pressure.systolic, diastolic: lateReading } });
 		assert.deepEqual([result.accepted, result.inaccurate], [true, true]);
 
 		const report = buildDebrief(finish(context));
 		const onTime = buildDebrief(finish(setup()));
 		assert.equal(report.readings.recordedDiastolic, lateReading);
+		assert.equal(report.readings.systolicAccurate, true);
 		assert.equal(report.readings.diastolicAccurate, false);
-		assert.deepEqual(report.stepsWithErrors.map(step => [step.stepId, step.errors]), [["identify-diastolic", 1]]);
+		assert.deepEqual(report.stepsWithErrors.map(step => [step.stepId, step.errors]), [["confirm-disappearance", 1]]);
 		assert.ok(report.physicalScore < onTime.physicalScore);
 		assert.ok(report.totalScore < onTime.totalScore);
 	});
@@ -291,10 +299,11 @@ test("final documentation is mandatory and exact readings and metadata are valid
 });
 test("persistent branch rejects missing zero", () => {
 	const context = setup({ ...defaultConfig, persistentSounds: true });
-	until(context, "three-values-recorded");
+	until(context, "pressure-result-reported");
 	const event = nextMockEvent(context.controller, context.clock);
 	delete event.value.zero;
 	assert.equal(context.controller.dispatch(event).accepted, false);
+	assert.equal(context.controller.dispatch({ ...event, value: { ...event.value, zero: 0 } }).accepted, true);
 });
 test("restart resets timers, observations, instruments, attempts and branch decisions", () => {
 	const context = setup({ ...defaultConfig, persistentSounds: true });
@@ -349,27 +358,25 @@ test("repeated errors keep lowering the procedure score instead of capping at on
 	for (const topic of ["identify-patient", "check-readiness", "explain-and-rest"]) {
 		assert.equal(context.controller.dispatchLateralDialogue(topic).accepted, true);
 	}
-	until(context, "first-sound-recorded");
-	assert.equal(context.controller.dispatch({ type: "first-sound-recorded", target: "gauge", value: 126 }).inaccurate, true);
-	until(context, "sound-disappearance-recorded");
-	assert.equal(context.controller.dispatch({ type: "sound-disappearance-recorded", target: "gauge", value: 108 }).inaccurate, true);
-	until(context, "disappearance-confirmed");
+	until(context, "pressure-result-reported");
 	for (let i = 0; i < 16; i++) {
-		assert.equal(context.controller.dispatch({ type: "disappearance-confirmed", target: "stethoscope", value: 300 }).accepted, false);
+		assert.equal(context.controller.dispatch({ type: "pressure-result-reported", target: "record", value: 300 }).accepted, false);
 	}
+	assert.equal(context.controller.dispatch({ type: "pressure-result-reported", target: "record", value: { systolic: 126, diastolic: 108 } }).inaccurate, true);
 	finish(context);
 	assert.equal(context.controller.dispatchLateralDialogue("inform-patient").accepted, true);
 	const report = buildDebrief(context.controller.getSnapshot());
 	assert.equal(report.physicalStepCount, 17);
-	assert.equal(report.stepsWithErrors.find(step => step.stepId === "confirm-disappearance").errors, 16);
+	// 16 rejected answers plus the off result: 17 half-point errors over 17 steps.
+	assert.equal(report.stepsWithErrors.find(step => step.stepId === "confirm-disappearance").errors, 17);
 	assert.equal(report.readings.recordedSystolic, 126);
 	assert.equal(report.readings.recordedDiastolic, 108);
-	assert.equal(report.physicalScore, 47);
+	assert.equal(report.physicalScore, 50);
 	// Systolic 16 mmHg off (12 beyond tolerance: 40 points), diastolic 38 off (0 points),
 	// estimate accurate (100): measurement 20 + 16 + 0 = 36.
 	assert.equal(report.measurementScore, 36);
-	assert.equal(report.totalScore, Math.round(47 * 0.35 + 36 * 0.35 + report.communicationScore * 0.3));
-	assert.equal(report.totalScore, 59);
+	assert.equal(report.totalScore, Math.round(50 * 0.35 + 36 * 0.35 + report.communicationScore * 0.3));
+	assert.equal(report.totalScore, 60);
 });
 test("debrief scores communication from omission and timing", () => {
 	const omitted = buildDebrief(finish(setup()));
@@ -497,9 +504,12 @@ test("deflation pause captures elapsed pressure and resume excludes paused time"
 test("dispatch updates continuous pressure without a render-loop update", () => {
 	const { controller, clock } = startDeflation();
 	clock.advance(11000);
-	assert.equal(controller.dispatch({ type: "first-sound-recorded", target: "gauge", value: 118 }).accepted, true);
+	// At 118 mmHg the first beat has just come: listening completes two seconds later.
+	assert.equal(controller.dispatch({ type: "first-sound-heard", target: "stethoscope", value: true }).accepted, false);
 	assert.equal(controller.getCuffPressure(), 118);
-	assert.equal(controller.getSnapshot().observations["identify-systolic:first-sound-recorded"], 118);
+	clock.advance(2000);
+	assert.equal(controller.dispatch({ type: "first-sound-heard", target: "stethoscope", value: true }).accepted, true);
+	assert.equal(controller.getCuffPressure(), 114);
 });
 
 for (const paused of [false, true]) {
@@ -640,29 +650,41 @@ test("readings far from the reference are recorded, flagged, scored and shown in
 	const context = setup();
 	const { controller } = context;
 	const { systolic, diastolic } = defaultConfig.pressure;
-	until(context, "first-sound-recorded");
-	const first = controller.dispatch({ type: "first-sound-recorded", target: "gauge", value: systolic + 30 });
-	assert.deepEqual([first.accepted, first.inaccurate], [true, true]);
-	assert.match(first.feedback, /fora da tolerância/);
-	assert.equal(controller.getSnapshot().observations["identify-systolic:first-sound-recorded"], systolic + 30);
+	until(context, "pressure-result-reported");
+	const report_ = { type: "pressure-result-reported", target: "record" };
 	// A value the gauge cannot show is still rejected.
-	until(context, "sound-disappearance-recorded");
-	assert.equal(controller.dispatch({ type: "sound-disappearance-recorded", target: "gauge", value: 350 }).accepted, false);
-	const low = controller.dispatch({ type: "sound-disappearance-recorded", target: "gauge", value: diastolic + 20 });
-	assert.deepEqual([low.accepted, low.inaccurate], [true, true]);
-	// Listening continues 20–30 mmHg below the diastolic the learner recorded.
-	assert.equal(controller.dispatch({ type: "disappearance-confirmed", target: "stethoscope", value: diastolic - 25 }).accepted, false);
-	assert.equal(controller.dispatch({ type: "disappearance-confirmed", target: "stethoscope", value: diastolic - 5 }).accepted, true);
+	assert.equal(controller.dispatch({ ...report_, value: { systolic: 350, diastolic } }).accepted, false);
+	const answer = controller.dispatch({ ...report_, value: { systolic: systolic + 30, diastolic: diastolic + 20 } });
+	assert.deepEqual([answer.accepted, answer.inaccurate], [true, true]);
+	assert.match(answer.feedback, /fora da tolerância/);
 	const report = buildDebrief(finish(context));
 	assert.equal(report.readings.recordedSystolic, systolic + 30);
 	assert.equal(report.readings.recordedDiastolic, diastolic + 20);
 	assert.deepEqual([report.readings.estimateAccurate, report.readings.systolicAccurate, report.readings.diastolicAccurate], [true, false, false]);
-	const flagged = report.stepsWithErrors.map(step => step.stepId);
-	assert.ok(flagged.includes("identify-systolic") && flagged.includes("identify-diastolic"));
-	assert.match(report.stepsWithErrors.find(step => step.stepId === "identify-systolic").lastFeedback, /fora da tolerância/);
+	// The rejected 350 and the off result both count against the step.
+	assert.deepEqual(report.stepsWithErrors.map(step => [step.stepId, step.errors]), [["confirm-disappearance", 2]]);
+	assert.match(report.stepsWithErrors[0].lastFeedback, /fora da tolerância/);
 	assert.ok(report.physicalScore < 100);
 	// Systolic 30 mmHg off (26 beyond its tolerance) scores 0; diastolic 20 off (18 beyond) scores 10.
 	assert.deepEqual(report.readings.points, { estimate: 100, systolic: 0, diastolic: 10 });
 	assert.equal(report.measurementScore, 24);
 	assert.equal(report.totalScore, Math.round(report.physicalScore * 0.35 + 24 * 0.35 + report.communicationScore * 0.3));
+});
+
+test("final result choices: six distinct answers, one of them the case reference, in a stable order", async () => {
+	const { pressureResultChoices, formatPressureResult } = await load("finalResult.js");
+	for (const patientCase of patientCases) {
+		const { config } = patientCase;
+		const choices = pressureResultChoices(config);
+		assert.equal(choices.length, 6);
+		assert.equal(new Set(choices.map(formatPressureResult)).size, 6, "choices are distinct");
+		const matches = choices.filter(choice => choice.systolic === config.pressure.systolic && choice.diastolic === config.pressure.diastolic);
+		assert.equal(matches.length, 1, "exactly one choice is the reference");
+		assert.ok(choices.every(choice => choice.systolic > choice.diastolic && choice.diastolic > 0));
+		assert.ok(choices.every(choice => (config.persistentSounds ? choice.zero === 0 : choice.zero === undefined)));
+		assert.deepEqual(pressureResultChoices(config), choices, "the order is stable for a patient");
+	}
+	const placements = patientCases.map(({ config }) => pressureResultChoices(config).findIndex(choice => choice.systolic === config.pressure.systolic && choice.diastolic === config.pressure.diastolic));
+	assert.ok(new Set(placements).size > 1, "the correct answer is not always in the same place");
+	assert.equal(formatPressureResult({ systolic: 126, diastolic: 72, zero: 0 }), "126/72/0 mmHg");
 });

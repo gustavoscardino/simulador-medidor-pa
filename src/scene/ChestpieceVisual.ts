@@ -10,7 +10,28 @@ import { Ray } from "@babylonjs/core/Culling/ray";
 import { Curve3 } from "@babylonjs/core/Maths/math.path";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 
-const tubePoints = 16;
+const tubePoints = 40;
+/** A real rubber tube hangs in soft bends: two gentle waves, about 1.2 cm to each side. */
+const tubeWave = { amplitude: 0.012, cycles: 2 };
+
+/**
+ * Adds a gentle sideways wave to the tube path. It is zero at both ends, so the tube
+ * still leaves the chestpiece stem and reaches the learner exactly where it did.
+ */
+function waveAlong(points: Vector3[]): Vector3[] {
+	const last = points.length - 1;
+	return points.map((point, index) => {
+		if (index === 0 || index === last) return point.clone();
+		const tangent = points[Math.min(last, index + 1)].subtract(points[Math.max(0, index - 1)]);
+		// Sideways is horizontal and across the tube; fall back to X if the tube runs vertical.
+		let side = Vector3.Cross(tangent, Vector3.Up());
+		if (side.lengthSquared() < 1e-8) side = Vector3.Right();
+		side.normalize();
+		const t = index / last;
+		const envelope = Math.sin(Math.PI * t);
+		return point.add(side.scale(tubeWave.amplitude * envelope * Math.sin(2 * Math.PI * tubeWave.cycles * t)));
+	});
+}
 
 /**
  * The stethoscope chestpiece resting on the cubital fossa during auscultation.
@@ -77,7 +98,7 @@ export class ChestpieceVisual {
 		// before letting the tube sag toward the learner.
 		const lift = this._stem.add(new Vector3(0.055, 0.11, 0));
 		const towardLearner = end.add(new Vector3(0.10, -0.07, 0));
-		const path = Curve3.CreateCubicBezier(this._stem, lift, towardLearner, end, tubePoints - 1).getPoints();
+		const path = waveAlong(Curve3.CreateCubicBezier(this._stem, lift, towardLearner, end, tubePoints - 1).getPoints());
 		this._tube = CreateTube("stethoscope-chestpiece-tube", { path, instance: this._tube }, this._scene);
 	}
 

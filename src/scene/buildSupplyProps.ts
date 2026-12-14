@@ -4,6 +4,7 @@ import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
 import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
 import { CreatePlane } from "@babylonjs/core/Meshes/Builders/planeBuilder";
+import { CreateGround } from "@babylonjs/core/Meshes/Builders/groundBuilder";
 import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
@@ -43,6 +44,50 @@ function labelPlane(scene: Scene, name: string, width: number, height: number, d
  * Small visual props from the checklist: the 70% alcohol bottle and cotton
  * used to soak the cotton before wiping the stethoscope (item 2).
  */
+/**
+ * The measuring tape used to size the cuff (item 9, pre-established in this simulator):
+ * a yellow coil with an extended 0–20 cm ribbon, zero at the free tip. It is scenery
+ * (R11) and never pickable, so touching it cannot count as an action.
+ */
+export function buildMeasuringTape(scene: Scene, spot: { x: number; z: number; rotationY: number }, topY: number): TransformNode {
+	const tape = new TransformNode("measuring-tape-root", scene);
+	tape.position.set(spot.x, topY, spot.z);
+	tape.rotation.y = spot.rotationY;
+	const coil = CreateCylinder("measuring-tape-coil", { diameter: 0.075, height: 0.014, tessellation: 36 }, scene);
+	coil.parent = tape;
+	coil.position.y = 0.007;
+	coil.material = solid(scene, "measuring-tape-case-material", "#f2c40f", 0.2);
+	const hub = CreateCylinder("measuring-tape-hub", { diameter: 0.026, height: 0.003, tessellation: 24 }, scene);
+	hub.parent = tape;
+	hub.position.y = 0.0155;
+	hub.material = solid(scene, "measuring-tape-hub-material", "#3a3d40");
+	const ribbon = CreateGround("measuring-tape-ribbon", { width: 0.2, height: 0.014 }, scene);
+	ribbon.parent = tape;
+	ribbon.position.set(0.137, 0.0012, 0.012);
+	// Zero sits at the free tip and the numbers grow toward the case, readable from the learner's side.
+	ribbon.rotation.y = Math.PI;
+	const ribbonTexture = new DynamicTexture("measuring-tape-ribbon-texture", { width: 1024, height: 72 }, scene, false);
+	const ribbonContext = ribbonTexture.getContext() as unknown as CanvasRenderingContext2D;
+	ribbonContext.fillStyle = "#f6efc2";
+	ribbonContext.fillRect(0, 0, 1024, 72);
+	ribbonContext.fillStyle = "#1d1d1d";
+	ribbonContext.font = "bold 22px Arial";
+	ribbonContext.textAlign = "center";
+	for (let cm = 0; cm <= 20; cm++) {
+		const x = 12 + cm * 50;
+		ribbonContext.fillRect(x, 0, 2, cm % 5 === 0 ? 30 : 18);
+		if (cm % 5 === 0) ribbonContext.fillText(String(cm), x, 56);
+	}
+	ribbonTexture.update();
+	const ribbonMaterial = new StandardMaterial("measuring-tape-ribbon-material", scene);
+	ribbonMaterial.diffuseTexture = ribbonTexture;
+	ribbonMaterial.emissiveColor = new Color3(0.4, 0.4, 0.4);
+	ribbonMaterial.specularColor.setAll(0);
+	ribbon.material = ribbonMaterial;
+	for (const mesh of tape.getChildMeshes()) mesh.isPickable = false;
+	return tape;
+}
+
 export function buildSupplyProps(scene: Scene, trayTopY: number): SupplyProps {
 	const { alcohol: alcoholSpot, cotton: cottonSpot } = clinicalLayout.supplyProps;
 	const disinfection = { assetId: "disinfection-supplies", logicalTarget: "disinfection-supplies" };

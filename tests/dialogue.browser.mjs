@@ -328,14 +328,19 @@ try {
 					if (["identify-patient", "check-readiness", "explain-and-rest"].includes(step)) testApp.completeSpokenDialogue(step);
 					else if (!testApp._simulation.dispatch(nextMockEvent(testApp._simulation, clock)).accepted) throw new Error("Results fixture failed");
 				}
-				// Verify spoken results use observations rather than the case reference.
-				testApp._simulation._state.observations["identify-systolic:first-sound-recorded"] = config.pressure.systolic - 2;
+				// Verify spoken results use the learner's final result rather than the case reference.
+				const resultKey = config.persistentSounds ? "persistent-sounds:pressure-result-reported" : "confirm-disappearance:pressure-result-reported";
+				testApp._simulation._state.observations[resultKey].systolic = config.pressure.systolic - 2;
 				recordedLines = [];
 			};
 		});
 		await evaluate(`prepareResultsCase(${JSON.stringify(id)})`);
 		await waitFor('testApp.getSimulationSnapshot().currentStepId === "remove-cuff"');
-		const result = await run(() => ({ lines: recordedLines, fallback: fixedFallbackCalls, systolic: testApp.getSimulationSnapshot().observations["identify-systolic:first-sound-recorded"] }));
+		const result = await run(() => {
+			const observations = testApp.getSimulationSnapshot().observations;
+			const reported = observations["confirm-disappearance:pressure-result-reported"] ?? observations["persistent-sounds:pressure-result-reported"];
+			return { lines: recordedLines, fallback: fixedFallbackCalls, systolic: reported.systolic };
+		});
 		assert.equal(result.fallback, 0, "Results must not depend on browser speech");
 		assert.equal(result.lines.length, 2);
 		assert.ok(result.lines[0].startsWith(`Profissional: Sua pressão medida foi ${result.systolic} por `));

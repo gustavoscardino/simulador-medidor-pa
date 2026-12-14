@@ -123,7 +123,8 @@ try {
 	assert.ok(await evaluate("testApp._scene.getMeshByName('ground').getTotalVertices() > 0"));
 	assert.equal(await evaluate("testApp._scene.meshes.some(mesh => mesh.name === 'box')"), false);
 	assert.equal(await evaluate("testApp._scene.meshes.filter(mesh => mesh.getTotalVertices() === 0).length"), 0);
-	assert.equal(await evaluate("testApp._scene.getTransformNodeByName('cuff-set')"), null);
+	// Spare cuffs are back on the counter as scenery (R11): seven folded cuffs, none pickable.
+	assert.deepEqual(await evaluate("(() => { const set = testApp._scene.getTransformNodeByName('cuff-set'); return set ? { cuffs: set.getChildTransformNodes(true).length, pickable: set.getChildMeshes().some(mesh => mesh.isPickable) } : null; })()"), { cuffs: 7, pickable: false });
 	assert.equal(await evaluate("testApp._scene.getMeshByName('chair_Object_8').isEnabled()"), false);
 	assert.equal(await evaluate("testApp._scene.getMeshByName('fitted-cuff-sleeve').isEnabled()"), true);
 	// Exercise real keyboard navigation, then restore the learner's initial view.
