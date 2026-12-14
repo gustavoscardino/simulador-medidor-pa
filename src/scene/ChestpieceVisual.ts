@@ -6,7 +6,6 @@ import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
 import { CreateTube } from "@babylonjs/core/Meshes/Builders/tubeBuilder";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
-import { Ray } from "@babylonjs/core/Culling/ray";
 import { Curve3 } from "@babylonjs/core/Maths/math.path";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 
@@ -60,17 +59,11 @@ export class ChestpieceVisual {
 		return diaphragm?.getAbsolutePosition();
 	}
 
-	/** Places the chestpiece on the arm surface under (or at) the given cubital fossa anchor. */
+	/** Places the chestpiece at the skin contact point shared with palpation. */
 	public show(anchor: Vector3): void {
 		if (!this._root) this._build();
 		const root = this._root!;
-		const hit = this._scene.pickWithRay(
-			new Ray(anchor.add(new Vector3(0, 0.25, 0)), Vector3.Down(), 0.6),
-			mesh => mesh.isPickable && mesh.name.startsWith("patient_"),
-		);
-		// Without a hit (arm not loaded), rest slightly above the anchor rather than in the air.
-		root.position.copyFrom(hit?.pickedPoint ?? anchor.add(new Vector3(0, 0.03, 0)));
-		root.position.y += 0.004;
+		root.position.copyFrom(anchor);
 		root.setEnabled(true);
 		this._tube?.setEnabled(true);
 		this._visible = true;

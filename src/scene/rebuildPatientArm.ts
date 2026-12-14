@@ -12,7 +12,7 @@ type Edge = { opposite: number[]; midpoint?: number };
 const edgeKey = (a: number, b: number) => a < b ? `${a}:${b}` : `${b}:${a}`;
 
 /** Local axes of the elbow, with "inside" facing the bend. */
-function innerElbowFrame() {
+export function innerElbowFrame() {
 	const elbow = Vector3.FromArray(posedRightElbow());
 	const upper = Vector3.FromArray(rightArmJoints.shoulder).subtract(elbow).normalize();
 	const fore = Vector3.FromArray(rightArmJoints.handTarget).subtract(elbow).normalize();

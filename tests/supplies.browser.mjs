@@ -272,6 +272,26 @@ try {
 	assert.equal(await evaluate("testApp.getInteractionManager()._chestpiece.isVisible"), false, "no chestpiece before it is placed");
 
 	assert.equal(await evaluate("testApp.getInteractionManager().executeActiveActionFromScene()"), true);
+	assert.equal(await run(() => {
+		const manager = testApp.getInteractionManager();
+		const scene = testApp._scene;
+		const camera = scene.activeCamera;
+		const root = scene.getTransformNodeByName("stethoscope-chestpiece-root");
+		const contact = root.getAbsolutePosition();
+		const rotation = camera.rotation.clone();
+		try {
+			for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+				camera.rotation.set(0, yaw, 0);
+				camera.getViewMatrix(true);
+				// Recompute without the session cache, as on first entry in XR.
+				if (manager._cubitalFossaPosition().subtract(contact).length() > 0.001) return false;
+			}
+			return true;
+		} finally {
+			camera.rotation.copyFrom(rotation);
+			camera.getViewMatrix(true);
+		}
+	}), true, "the elbow target coincides with the chestpiece regardless of initial viewing direction");
 	const placement = await run(() => {
 		const scene = testApp._scene;
 		const root = scene.getTransformNodeByName("stethoscope-chestpiece-root");
@@ -293,7 +313,7 @@ try {
 	assert.equal(placement.visible && placement.enabled && placement.tube, true, "chestpiece and tube are shown");
 	assert.equal(placement.pickable, false, "chestpiece must not intercept picks");
 	assert.ok(placement.distanceFromCuff > 0.08 && placement.distanceFromCuff < 0.16, `chestpiece sits just below the cuff (${placement.distanceFromCuff} m)`);
-	assert.ok(placement.heightAboveArm !== null && placement.heightAboveArm >= 0 && placement.heightAboveArm < 0.02, `chestpiece rests on the arm skin (${placement.heightAboveArm} m)`);
+	assert.ok(placement.heightAboveArm !== null && Math.abs(placement.heightAboveArm) < 0.001, `chestpiece rests on the arm skin (${placement.heightAboveArm} m)`);
 
 	// --- It stays through auscultation and leaves once the air is released.
 	for (let guard = 0; guard < 200 && !(await evaluate("testApp.getSimulationSnapshot().completed")); guard++) {

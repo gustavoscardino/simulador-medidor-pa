@@ -23,6 +23,7 @@ import type { Observer } from "@babylonjs/core/Misc/observable";
 import type { Nullable } from "@babylonjs/core/types";
 import type { App } from "../App";
 import { splitSphygmomanometer } from "../scene/splitSphygmomanometer";
+import { innerElbowFrame } from "../scene/rebuildPatientArm";
 import { ChestpieceVisual } from "../scene/ChestpieceVisual";
 import { clinicalLayout, type StationId } from "../scene/clinicalLayout";
 import { SimulationAudio } from "./SimulationAudio";
@@ -358,20 +359,16 @@ export class InteractionManager {
 	 * forearm anchors are only approximate. The cuff's local up axis runs toward the shoulder.
 	 */
 	private _cubitalFossaPosition(): Vector3 {
-		const cuff = this._scene.getMeshByName("fitted-cuff-sleeve");
-		if (!cuff) return this._resolveTargetPosition("patient-arm");
-		cuff.computeWorldMatrix(true);
-		const towardShoulder = cuff.getDirection(Vector3.Up()).normalize();
-		const halfCuff = 0.065;
-		const belowCuff = 0.045;
-		// Keep the listener distal to the cuff and lift it into view above the forearm.
-		const towardLearner = this._scene.activeCamera?.getDirection(Vector3.Forward()).scale(-1) ?? Vector3.Forward();
-		towardLearner.y = 0;
-		towardLearner.normalize();
-		return cuff.getAbsolutePosition()
-			.subtract(towardShoulder.scale(halfCuff + belowCuff))
-			.add(towardLearner.scale(0.035))
-			.add(Vector3.Up().scale(0.018));
+		const body = this._scene.meshes.find(mesh => mesh.metadata?.patientBody);
+		if (!body) return this._resolveTargetPosition("patient-arm");
+
+		// Trace the centre of the sculpted crease in the posed arm's frame.
+		const { elbow, inside } = innerElbowFrame();
+		const world = body.computeWorldMatrix(true);
+		const joint = Vector3.TransformCoordinates(elbow, world);
+		const outward = Vector3.TransformNormal(inside, world).normalize();
+		const ray = new Ray(joint.add(outward.scale(0.15)), outward.negate(), 0.15);
+		return this._scene.pickWithRay(ray, mesh => mesh === body)?.pickedPoint ?? joint;
 	}
 	private _moveSphygmomanometerNearPatient(): void {
 		if (this._sphygmomanometerPositioned) return;
@@ -613,7 +610,7 @@ export class InteractionManager {
 	}
 
 	private _cubitalFossa(): Vector3 {
-		// The fitted cuff does not move during a session.
+		// The posed elbow does not move during a session.
 		this._fossaPosition ??= this._cubitalFossaPosition();
 		return this._fossaPosition;
 	}
@@ -1463,12 +1460,7 @@ export class InteractionManager {
 		}
 
 		if (actionType === "cubital-artery-palpated" || actionType === "chestpiece-placed") {
-			const anchor = this._cubitalFossa();
-			const origin = anchor.add(new Vector3(0, 0.25, 0));
-			const skin = this._scene.pickWithRay(new Ray(origin, Vector3.Down(), 0.5),
-				mesh => mesh.isEnabled() && mesh.isPickable && mesh.name.startsWith("patient_"));
-			// The touch anchor can sit inside the arm. Put the arrow tip above the skin.
-			return (skin?.pickedPoint ?? anchor).add(new Vector3(0, 0.012, 0));
+			return this._cubitalFossa().add(new Vector3(0, 0.012, 0));
 		}
 
 		switch (targetKey) {
