@@ -138,7 +138,10 @@ export class StartMenu {
 			console.error("Falha ao iniciar a simulação:", error);
 			this._sessionActive = false;
 			this._showSession(false);
-			status.textContent = labels.loadError;
+			const detail = error instanceof Error ? error.message : String(error);
+			status.textContent = detail === "WebGL not supported"
+				? labels.webglError
+				: `${labels.loadError} ${detail.slice(0, 240)}`;
 			this._element("#start-button span").textContent = labels.retry;
 		} finally {
 			this._busy = false;

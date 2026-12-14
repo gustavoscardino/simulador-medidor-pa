@@ -61,7 +61,7 @@ select { width: 100%; padding: 14px 16px; border: 1px solid #bdcbc0; background:
 .session-bar nav { display: flex; gap: 10px; }
 .session-hint { display: inline-block; margin: 0 18px; padding: 12px 16px; font-size: 13px; background: #f7faf3ed; border-radius: 10px; max-width: calc(100% - 36px); }
 .menu-status:empty { display: none; }
-.menu-status { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); background: #fffaf0; color: #704016; border: 1px solid #d9b78c; padding: 14px 20px; border-radius: 10px; box-shadow: 0 8px 25px #0001; z-index: 4; font-size: 14px; }
+.menu-status { overflow-wrap: anywhere; position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); background: #fffaf0; color: #704016; border: 1px solid #d9b78c; padding: 14px 20px; border-radius: 10px; box-shadow: 0 8px 25px #0001; z-index: 4; font-size: 14px; }
 .loading-overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #edf2eaf2; backdrop-filter: blur(8px); z-index: 3; }
 .loading-mark { font-size: 52px; color: var(--green); }
 .loading-overlay p { font-size: 18px; }
