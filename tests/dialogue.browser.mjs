@@ -65,7 +65,7 @@ try {
 		const { naturalProfessional } = await import("/src/interaction/dialogueNatural.ts");
 		const { default: manifest } = await import("/assets/Audio/dialogue/manifest.json");
 		const recordings = new DialogueAudio();
-		if (!naturalProfessional.identification.startsWith("Profissional: Olá, meu nome é Maria. Vou medir sua pressão arterial.")
+		if (!naturalProfessional.identification.startsWith("Profissional: Olá, meu nome é Maria, eu sou enfermeira e vou medir sua pressão arterial.")
 			|| !recordings.getClip(naturalProfessional.identification)) throw new Error("Missing Maria's recorded introduction");
 		const context = new AudioContext();
 		try {
@@ -96,6 +96,7 @@ try {
 		real.dispose();
 		const { patientCases } = await import("/src/simulation/patientCases.ts");
 		for (const { id, config: { patient } } of patientCases) {
+			if (!patient.name.trim().includes(" ")) throw new Error(`Missing surname: ${patient.name}`);
 			const expectedVoice = patient.voiceProfile === "female" ? "pt-BR-FranciscaNeural" : "pt-BR-AntonioNeural";
 			const replies = manifest.clips.filter(clip => clip.profile === id);
 			if (replies.length !== 6 || replies.some(clip => clip.voice !== expectedVoice)) throw new Error(`Incorrect patient voice: ${patient.name}`);
@@ -304,7 +305,7 @@ try {
 		const { default: phrases } = await import("/src/interaction/dialoguePhrases.json");
 		const { naturalProfessional, naturalPatient } = await import("/src/interaction/dialogueNatural.ts");
 		return { actual: recordedLines, expected: [
-			naturalProfessional.identification, "Paciente: Claro. Meu nome é Ana. Nasci em 1980-05-12.",
+			naturalProfessional.identification, "Paciente: Claro. Meu nome é Ana Silva. Nasci em 1980-05-12.",
 			naturalProfessional.bladder, naturalPatient.bladder,
 			naturalProfessional.exercise, naturalPatient.exercise,
 			naturalProfessional.intake, naturalPatient.intake,

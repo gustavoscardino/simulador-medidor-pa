@@ -1887,9 +1887,9 @@ export class InteractionManager {
 		ctx.fillStyle = "#FFFFFF";
 		ctx.font = `24px ${font}`;
 		const wrapped = this._wrapLines(ctx, line, 468);
-		const lines = wrapped.slice(0, 3);
-		if (wrapped.length > 3) lines[2] = lines[2].replace(/\s*\S*$/, "…");
-		lines.forEach((lineText, index) => ctx.fillText(lineText, 20, 62 + index * 31));
+		const lines = wrapped.slice(0, 5);
+		if (wrapped.length > 5) lines[4] = lines[4].replace(/\s*\S*$/, "…");
+		lines.forEach((lineText, index) => ctx.fillText(lineText, 20, 62 + index * (lines.length === 5 ? 27 : 31)));
 		ctx.fillStyle = "#175C48";
 		ctx.strokeStyle = "#BCEBD9";
 		ctx.lineWidth = 2;

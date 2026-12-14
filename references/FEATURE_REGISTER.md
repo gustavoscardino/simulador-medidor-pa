@@ -26,7 +26,7 @@ O [plano de revisão](CLINICAL_REVIEW_PLAN.md) descreve as propostas e os crité
 
 | ID | Proposta | Status |
 | --- | --- | --- |
-| R7 | Apresentação profissional e sobrenomes | Introdução atual gravada e verificada em desktop. Atualizar a fala para identificar Maria como enfermeira e adicionar sobrenome a cada paciente. |
+| R7 | Apresentação profissional e sobrenomes | Maria se apresenta como enfermeira e os cinco pacientes informam nome e sobrenome. Falas e legendas atualizadas. Validação em headset pendente em R3. |
 | R8 | Conversa com menos cliques | Adiado. A interação por fala ficou como possibilidade futura e não é viável para o escopo atual. |
 | R9 | Radial systolic estimate | Implemented per the supervisor's item 14 clarification: palpate during inflation until the pulse disappears, open the valve to start slow deflation, close it at pulse return to capture the gauge pressure, then fully release and wait 30 seconds. One optional +10 mmHg increment is a simulator affordance. Physical headset validation remains open. |
 | R10 | Visibilidade do manômetro e início pela pera | No desktop, painel verde ao lado do braço e a primeira compressão da pera inicia a insuflação após a palpação. Pendente no headset físico: verificar visibilidade simultânea do painel, mostrador e braço, além do alcance dos controles. |

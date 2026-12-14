@@ -89,7 +89,7 @@ for (const patientCase of patientCases) {
 		test(`${patientCase.id}: rejects Ana's identity and flags Ana's pressure as outside the tolerance`, () => {
 			const context = setup(patientCase.config);
 			until(context, "name-confirmed");
-			assert.equal(context.controller.dispatch({ type: "name-confirmed", target: "patient", value: "Ana" }).accepted, false);
+			assert.equal(context.controller.dispatch({ type: "name-confirmed", target: "patient", value: "Ana Silva" }).accepted, false);
 			until(context, "birth-date-confirmed");
 			assert.equal(context.controller.dispatch({ type: "birth-date-confirmed", target: "patient", value: "1980-05-12" }).accepted, false);
 			until(context, "pressure-result-reported");

@@ -10,8 +10,8 @@
     {
       "id": "neural-br-edge-v2-r18-p0-professional-identification",
       "profile": "shared",
-      "text": "Profissional: Olá, meu nome é Maria. Vou medir sua pressão arterial. Pode me dizer seu nome completo e sua data de nascimento?",
-      "spokenText": "Olá, meu nome é Maria. Vou medir sua pressão arterial. Pode me dizer seu nome completo e sua data de nascimento?",
+      "text": "Profissional: Olá, meu nome é Maria, eu sou enfermeira e vou medir sua pressão arterial. Pode me dizer seu nome completo e sua data de nascimento?",
+      "spokenText": "Olá, meu nome é Maria, eu sou enfermeira e vou medir sua pressão arterial. Pode me dizer seu nome completo e sua data de nascimento?",
       "voice": "pt-BR-FranciscaNeural",
       "trim": false,
       "prosody": {
@@ -88,8 +88,8 @@
     {
       "id": "neural-br-edge-v2-r18-p0-identity-ana-standard",
       "profile": "ana-standard",
-      "text": "Paciente: Claro. Meu nome é Ana. Nasci em 1980-05-12.",
-      "spokenText": "Claro. Meu nome é Ana. Nasci em 12 de maio de 1980.",
+      "text": "Paciente: Claro. Meu nome é Ana Silva. Nasci em 1980-05-12.",
+      "spokenText": "Claro. Meu nome é Ana Silva. Nasci em 12 de maio de 1980.",
       "voice": "pt-BR-FranciscaNeural",
       "trim": false,
       "prosody": {
@@ -179,8 +179,8 @@
     {
       "id": "neural-br-edge-v2-r18-p0-identity-bruno-large-cuff",
       "profile": "bruno-large-cuff",
-      "text": "Paciente: Claro. Meu nome é Bruno. Nasci em 1965-09-23.",
-      "spokenText": "Claro. Meu nome é Bruno. Nasci em 23 de setembro de 1965.",
+      "text": "Paciente: Claro. Meu nome é Bruno Santos. Nasci em 1965-09-23.",
+      "spokenText": "Claro. Meu nome é Bruno Santos. Nasci em 23 de setembro de 1965.",
       "voice": "pt-BR-AntonioNeural",
       "trim": false,
       "prosody": {
@@ -270,8 +270,8 @@
     {
       "id": "neural-br-edge-v2-r18-p0-identity-clara-small-cuff",
       "profile": "clara-small-cuff",
-      "text": "Paciente: Claro. Meu nome é Clara. Nasci em 1997-02-08.",
-      "spokenText": "Claro. Meu nome é Clara. Nasci em 8 de fevereiro de 1997.",
+      "text": "Paciente: Claro. Meu nome é Clara Oliveira. Nasci em 1997-02-08.",
+      "spokenText": "Claro. Meu nome é Clara Oliveira. Nasci em 8 de fevereiro de 1997.",
       "voice": "pt-BR-FranciscaNeural",
       "trim": false,
       "prosody": {
@@ -361,8 +361,8 @@
     {
       "id": "neural-br-edge-v2-r18-p0-identity-diego-persistent",
       "profile": "diego-persistent",
-      "text": "Paciente: Claro. Meu nome é Diego. Nasci em 1988-11-19.",
-      "spokenText": "Claro. Meu nome é Diego. Nasci em 19 de novembro de 1988.",
+      "text": "Paciente: Claro. Meu nome é Diego Costa. Nasci em 1988-11-19.",
+      "spokenText": "Claro. Meu nome é Diego Costa. Nasci em 19 de novembro de 1988.",
       "voice": "pt-BR-AntonioNeural",
       "trim": false,
       "prosody": {
@@ -452,8 +452,8 @@
     {
       "id": "neural-br-edge-v2-r18-p0-identity-elisa-infant-cuff",
       "profile": "elisa-infant-cuff",
-      "text": "Paciente: Claro. Meu nome é Elisa. Nasci em 2001-06-04.",
-      "spokenText": "Claro. Meu nome é Elisa. Nasci em 4 de junho de 2001.",
+      "text": "Paciente: Claro. Meu nome é Elisa Almeida. Nasci em 2001-06-04.",
+      "spokenText": "Claro. Meu nome é Elisa Almeida. Nasci em 4 de junho de 2001.",
       "voice": "pt-BR-FranciscaNeural",
       "trim": false,
       "prosody": {

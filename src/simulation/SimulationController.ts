@@ -301,7 +301,7 @@ export class SimulationController {
 				};
 			}
 
-			const dialogueText = `Olá enfermeiro(a), meu nome é ${config.patient.name} e nasci em ${config.patient.dateOfBirth}.`;
+			const dialogueText = `Olá, enfermeira! Meu nome é ${config.patient.name} e nasci em ${config.patient.dateOfBirth}.`;
 			return { accepted: true, feedback, dialogueText };
 		}
 
