@@ -140,7 +140,7 @@ try {
 		const rejected = () => testApp.getSimulationSnapshot().attempts.filter(attempt => !attempt.accepted).length;
 		const before = rejected();
 		const html = document.querySelector("#step-guidance-hud").innerHTML;
-		const neutral = ["hud-neutral-bulb", "hud-neutral-valve", "hud-note-reading"].every(id => html.includes(id)) && !html.includes("hud-confirm-action");
+		const neutral = ["hud-neutral-bulb", "hud-neutral-valve"].every(id => html.includes(id)) && !html.includes("hud-confirm-action");
 		const board = manager._xrPressureBoardControls.map(control => control.logicalTarget);
 		// The board sits beside the measured wrist, and a
 		// fingertip presses its buttons: hovering lights one, touching presses it once.
@@ -154,7 +154,7 @@ try {
 		const front = button.getDirection(new Vector3(0, 0, -1)).normalize();
 		const poke = distance => manager.handleInstrumentHandFrame({ handId: "poker", wrist: null, palm: center.add(front.scale(distance + 0.1)), indexTip: center.add(front.scale(distance)), indexExtended: true, gesture: openHand, now: performance.now() + 1000 });
 		poke(0.05);
-		const hovered = manager._xrPressureBoardHover === 0 && button.metadata.logicalTarget === "note-reading";
+		const hovered = manager._xrPressureBoardHover === 0 && button.metadata.logicalTarget === "instrument-valve";
 		poke(0.005);
 		const early = testApp.getSimulationSnapshot().attempts.at(-1).accepted;
 		poke(0.004);
@@ -167,13 +167,14 @@ try {
 		testApp.getInteractionManager().updatePressureDisplay(testApp.getSimulationSnapshot().instruments.cuffPressure);
 		const complaint = document.querySelector("#hud-toast")?.textContent ?? "";
 		const peak = testApp.getSimulationSnapshot().instruments.cuffPressure;
-		const reported = manager._noteReading();
-		return { neutral, board, boardNearWrist, hovered, once, early, errors: rejected() - before, peak, complaint: complaint.includes("apertando"), reported, next: testApp.getCurrentSimulationAction().type };
-	}), { neutral: true, board: ["note-reading"], boardNearWrist: true, hovered: true, once: true, early: false, errors: 1, peak: 170, complaint: false, reported: true, next: "slow-deflation-performed" });
+		return { neutral, board, boardNearWrist, hovered, once, early, errors: rejected() - before, peak, complaint: complaint.includes("apertando"), next: testApp.getCurrentSimulationAction().type };
+	}), { neutral: true, board: ["instrument-valve"], boardNearWrist: true, hovered: true, once: true, early: false, errors: 1, peak: 170, complaint: false, next: "pulse-disappeared" });
 	assert.deepEqual(await run(() => {
 		const manager = testApp.getInteractionManager(), scene = testApp._scene;
-		manager._useInstrumentControl("instrument-valve");
-		const deflating = testApp.isPressureDeflationActive();
+		// Open and advance the clock in the same browser task so rendering latency cannot change the reading.
+		const opened = manager.handleMeshInteraction(scene.getMeshByName("xr-pressure-board-control-0"));
+		const deflating = opened && testApp.isPressureDeflationActive()
+			&& testApp.getCurrentSimulationAction().type === "pulse-reappearance-recorded";
 		manager._updatePulseIndicator();
 		// The pulse cue sits on the pressure board, next to the gauge, and stays visible while it is absent.
 		const onBoard = manager._pulseIndicator.parent === scene.getTransformNodeByName("xr-pressure-board-root") && manager._pulseIndicator.isEnabled();
@@ -183,7 +184,7 @@ try {
 		testApp._simulation.advancePressure(testApp.getSimulatedTime());
 		manager._updatePulseIndicator();
 		const back = manager._pulsePalpable;
-		const recorded = manager._noteReading();
+		const recorded = manager._useInstrumentControl("instrument-valve");
 		return { deflating, onBoard, absentAbove, back, recorded, estimate: testApp.getSimulationSnapshot().observations["estimate-systolic:pulse-reappearance-recorded"] };
 	}), { deflating: true, onBoard: true, absentAbove: true, back: true, recorded: true, estimate: 156 });
 
@@ -220,11 +221,11 @@ try {
 	assert.match(palpated.toast, /Pulso radial palpável/);
 	assert.equal(await leave(), true);
 
-	// The guided estimate offers the specific confirmation and the live pulse state.
+	// The learner recognizes pulse loss and opens the valve directly.
 	assert.deepEqual(await run(() => {
 		const html = document.querySelector("#step-guidance-hud").innerHTML;
 		return { confirm: html.includes("Pulso desapareceu"), state: document.querySelector("#hud-pulse-state")?.textContent };
-	}), { confirm: true, state: "palpável" });
+	}), { confirm: false, state: "palpável" });
 
 	await run(() => testApp.resetSession("tutorial"));
 	await run(() => { testApp._scene.activeCamera.position.set(3, 1.6, 3); });
@@ -244,7 +245,9 @@ try {
 			document.querySelector("#hud-inflate-button").click();
 			manager._updatePulseIndicator();
 		}
-		const absent = !manager._pulsePalpable && manager._pulseIndicator.isEnabled();
+		const absent = !manager._pulsePalpable && manager._pulseIndicator.isEnabled()
+			&& manager._arrowRoot.isEnabled()
+			&& manager._xrPressureBoardControls.map(control => control.logicalTarget).join() === "inflate-action,instrument-valve";
 		const valve = scene.getMeshByName("instrument-valve");
 		manager.handleMeshInteraction(valve);
 		const slowlyDeflating = testApp.isPressureDeflationActive();

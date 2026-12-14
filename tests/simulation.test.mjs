@@ -560,7 +560,7 @@ for (const { config } of patientCases) {
 	});
 }
 
-test("palpatory estimate: free inflation, early report rejected, slow deflation runs at 2 mmHg/s", () => {
+test("palpatory estimate: free inflation, early valve opening rejected, slow deflation runs at 2 mmHg/s", () => {
 	const context = setup();
 	until(context, "pulse-disappeared");
 	const { controller, clock } = context;
@@ -571,12 +571,12 @@ test("palpatory estimate: free inflation, early report rejected, slow deflation 
 	for (let i = 0; i < 5; i++) assert.equal(pump().accepted, true);
 	assert.equal(controller.getCuffPressure(), 50);
 	assert.equal(controller.getCurrentAction().type, "pulse-disappeared");
-	// Reporting the pulse gone while it is still palpable is an error.
+	// Opening the valve while it is still palpable is an error.
 	assert.equal(controller.dispatch({ type: "pulse-disappeared", target: "cuff", value: 50 }).accepted, false);
 	while (controller.getCuffPressure() < systolic) assert.equal(pump().accepted, true);
 	const peak = controller.getCuffPressure();
 	assert.equal(controller.dispatch({ type: "pulse-disappeared", target: "cuff", value: peak }).accepted, true);
-	assert.equal(controller.dispatch({ type: "slow-deflation-performed", target: "cuff", value: true }).accepted, true);
+	assert.equal(controller.getCurrentAction().type, "pulse-reappearance-recorded");
 	assert.equal(controller.isDeflationActive(), true);
 	clock.advance(5000);
 	controller.advancePressure(clock.now());

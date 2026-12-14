@@ -201,7 +201,7 @@ export class SimulationController {
 		}
 		// Releasing the remaining air, or reaching zero with persistent sounds, empties the cuff.
 		if (event.type === "remaining-air-released" || event.type === "sounds-at-zero-confirmed") state.instruments.cuffPressure = 0;
-		if (event.type === "deflation-started" || event.type === "slow-deflation-performed") {
+		if (event.type === "deflation-started" || event.type === "pulse-disappeared") {
 			this._deflationStartedAt = now;
 			this._deflationPausedAt = null;
 			this._deflationStartingPressure = state.instruments.cuffPressure;
